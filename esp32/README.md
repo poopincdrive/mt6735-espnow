@@ -18,21 +18,22 @@ esp32/
 
 ## 编译环境 / 测试硬件（实测配置）
 
-> 注意：测试用的是**合宙 ESP32-C3 核心板（LuatOS ESP32-C3 核心板）**，不是通用的 ESP32-C3 DevKit 开发板；下面记录的是该板实测使用的配置。仓库不包含合宙板定制 `boards.txt`/`variants/` 或 bootloader 二进制。
+> 注意：测试板是**合宙（AirM2M）ESP32-C3 核心板**，Arduino 板型型号为 **`AirM2M_CORE_ESP32C3`**，不是通用的 `ESP32C3 Dev Module`。仓库不包含合宙板型包 / `boards.txt` / `variants/` 或 bootloader 二进制，需要在 Arduino IDE 或 arduino-cli 中安装/选择包含 `AirM2M_CORE_ESP32C3` 的合宙板型包。
 
-- 开发板：合宙 ESP32-C3 核心板（4MB Flash）
-- 串口：板载原生 **USB-Serial/JTAG**（Windows 测试主机枚举为 `COM135`，115200），不是 CH340/CP2102 等外置 USB-UART
-- 使用板型与实际 FQBN：`esp32:esp32:esp32c3:CDCOnBoot=cdc`
-  - 即 Arduino-ESP32 官方 `ESP32C3 Dev Module` 板型 + `USB CDC On Boot = Enabled`
-  - 代码本身没有 GPIO/外设依赖，只有 `Serial` + WiFi/ESP-NOW，因此能够在该合宙板上运行
-- Arduino-ESP32 core：
+- 开发板：合宙（AirM2M）ESP32-C3 核心板（4MB Flash）
+- **正确 Arduino 板型：`AirM2M_CORE_ESP32C3`**（不要选成通用的 `ESP32C3 Dev Module`）
+  - FQBN 可用 `arduino-cli board listall | grep AirM2M_CORE_ESP32C3` 查询（格式为 `<package>:<platform>:AirM2M_CORE_ESP32C3`）
+  - 之前测试记录中曾误用了通用板型 `esp32:esp32:esp32c3:CDCOnBoot=cdc`（`ESP32C3 Dev Module` + CDC On Boot），这不是合宙核心板的正确板型；板型选错会导致 bootloader/Flash/分区参数不匹配，之前遇到的启动复位循环很可能就是选错板型造成的
+- 串口：测试主机使用板载 USB 串口（当时枚举为 `COM135`，115200；不同主机/线缆按实际端口修改）
+- 代码本身没有 GPIO/外设依赖，只用 `Serial` + WiFi/ESP-NOW，**板型差异主要在 Arduino 板型包/编译/烧录配置，不在例程代码逻辑**
+- Arduino-ESP32 core（历史测试记录）：
   - `espnow_c3_enc6`：`3.3.2-cn`（ESP-IDF 5.5）
   - 早期 `espnow_c3_node` / `enc4`：`2.0.10-cn`（ESP-IDF 4.4）
   - `archive/` 中 `enc5` 起适配 core 3.x 回调签名
-- Flash 参数（实测）：4MB、`dio`、80MHz，app 偏移 `0x10000`
+  - 如果 `AirM2M_CORE_ESP32C3` 板型包自带 core 版本，以该板型包的 core 为准；注意 core 2.x/3.x 的 ESP-NOW 回调签名和 v2 长包支持差异
 - 实测固定信道：`3`（2422 MHz）（可通过串口命令 `c <ch>` 或修改 peer channel 调整）
 
-如果换成其他 ESP32-C3 开发板或非合宙 USB-UART 板，请按实际板型修改 `CDCOnBoot`、Flash Size/Mode、分区和 bootloader；不能直接照搬合宙板的烧录参数。
+正确板型 `AirM2M_CORE_ESP32C3` 下应使用该板型自己的 Flash/bootloader/分区配置；换用其他 ESP32-C3 板时再按对应板型修改，不能混用不同板型的参数。
 
 ## 主要串口命令
 
@@ -59,10 +60,11 @@ esp32/
 
 > 说明：`espnow_c3_enc6.ino` 中硬编码的 `pmk...` / `lmk...` 仅为测试向量，不是生产密钥；实际使用请替换为自己的密钥。
 
-## 烧录注意事项（合宙 ESP32-C3 核心板实测）
+## 烧录注意事项（合宙 ESP32-C3 核心板）
 
-- 该合宙测试板上，arduino-cli 新生成的 ESP32-C3 bootloader 会出现 ROM/bootloader 复位循环；实测必须继续使用旧的 bootloader + 旧 4MB 分区表 + `boot_app0.bin`，再 app-only 写入 `0x10000`（本仓库未包含这些二进制，仅记录参数；请从你本机 Arduino core 包/旧构建中获取）。
-- 通用 app-only 烧录流程（串口按实际修改）：
+- **优先在 Arduino IDE / arduino-cli 里选择正确的 `AirM2M_CORE_ESP32C3` 板型**，由板型自带的 bootloader/Flash/分区配置生成并烧录。
+- 之前使用通用 `ESP32C3 Dev Module` 板型时，曾遇到 arduino-cli 新生成 bootloader 启动后复位循环，并临时改用旧 bootloader + 旧 4MB 分区表 + `boot_app0.bin`、app 偏移 `0x10000` 绕过；该问题很可能来自板型选错，使用正确的 `AirM2M_CORE_ESP32C3` 板型后应重新用板型默认配置验证，不必直接套用旧 Dev Module 的参数。
+- 如果仍需手动 esptool 烧录，请按 `AirM2M_CORE_ESP32C3` 板型生成的 bootloader/分区偏移和 Flash 参数操作（串口按实际修改）：
 
 ```bash
 python -m esptool --chip esp32c3 --port COM3 --baud 115200 \
