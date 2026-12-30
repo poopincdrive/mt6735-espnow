@@ -27,6 +27,9 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 │   ├── espnow_exact.c   # 按 RPINOW 格式构造 ESP-NOW v2 帧
 │   └── create_if.c      # 通过 nl80211 创建/删除 monitor/AP/P2P 接口
 ├── scripts/             # 串口/ESP32 sniffer 辅助脚本（pyserial）
+├── esp32/               # ESP32-C3 Arduino 测试例程源码（不含二进制固件）
+│   ├── espnow_c3_node/
+│   └── espnow_c3_enc6/
 └── docs/
     ├── ESP_NOW_PROTOCOL.md
     ├── ESPNOW_FINAL_STATUS.md
