@@ -207,4 +207,4 @@ grep -niE 'RSN|PMF|BIP|TKIP|WAPI|P2P|BOW|TDLS|UAPSD|WMM|ADDBA|AMPDU|GSCAN|PNO|NL
 
 按 `Build Time`、`A-Die`、`wifi/mgmt/tdls.c`、`wifi/mgmt/rrm_measure.c`、`rxmProcessActionFrame` 等特征可确认解密明文就是原版 stock 固件。
 
-> 本仓库不包含 stock 固件二进制、补丁固件或运行时 dump；请使用自己设备备份的原机固件（本文分析对象，md5 `f6557145af2103d442ee75d3b359bb3c`）或参考 OrangePi4G-iot_external 仓库文件（版本不同），按 README 的流程本地解密和验证。
+> 源码树不包含 stock 固件二进制、补丁固件或运行时 dump；本文分析的 stock 固件、提取出的明文固件、qosfix17 补丁固件及反编译产物已打包在 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230)，也可使用自己设备备份的原机固件（md5 `f6557145af2103d442ee75d3b359bb3c`）按 README 流程本地解密/验证。二进制 artifact 不适用仓库脚本/文档的 MIT 许可。

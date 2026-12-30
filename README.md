@@ -4,7 +4,7 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 
 这个仓库包含在 MT6735 设备上发送/调试 ESP-NOW 兼容管理帧（802.11 vendor-specific Action frame，Category 127，OUI `18:fe:34`）的用户态工具、串口抓包脚本和 ESP32-C3 测试例程。
 
-> 本仓库只包含用户态工具、ESP32 测试例程、脚本及固件密钥提取说明，不包含 WiFi 固件二进制、rootfs、NVRAM 或密码/token。  
+> 本仓库源码树包含用户态工具、ESP32 测试例程、脚本及固件逆向说明；预构建固件、提取出的明文固件、反汇编/反编译包作为 GitHub Release assets 发布：<https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230>。源码树仍不包含 rootfs、NVRAM 或密码/token。  
 > 固件解密 key 的完整提取/验证流程见下文“从设备 N9 ROM 获取 WiFi 固件解密 key”。  
 > 内核/驱动的 ESP-NOW 通路支持在 [poopincdrive/mt6735-4gdoogle](https://github.com/poopincdrive/mt6735-4gdoogle) 中维护。
 
@@ -101,7 +101,7 @@ python3 scripts/serial_mon.py COM5
 
 > `WIFI_RAM_CODE_6735` 参考来源仓库：<https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`master` 分支路径 `firmware/WIFI_RAM_CODE_6735`，即 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external/blob/master/firmware/WIFI_RAM_CODE_6735>）。
 >
-> **版本注意**：该仓库当前文件是另一版 MT6735 构建，大小 `408464`、md5 `33a4ff3aeb42f82cd1521820f1249f8d`；它可以用同一 slot0 key 解密并 roundtrip 通过，但 section 长度/明文 md5 与本文档实测的设备原机固件不同。本文档中的精确输出对应本设备备份的 stock 固件：大小 `427232`、md5 `f6557145af2103d442ee75d3b359bb3c`。若要逐字节复现本文档的 section 输出，请使用自己设备备份的原机固件；使用 OrangePi 文件也能验证 key/算法，只是输出字段不同。本仓库不包含原版或修改后的固件二进制。
+> **版本注意**：该仓库当前文件是另一版 MT6735 构建，大小 `408464`、md5 `33a4ff3aeb42f82cd1521820f1249f8d`；它可以用同一 slot0 key 解密并 roundtrip 通过，但 section 长度/明文 md5 与本文档实测的设备原机固件不同。本文档中的精确输出对应本设备备份的 stock 固件：大小 `427232`、md5 `f6557145af2103d442ee75d3b359bb3c`。若要逐字节复现本文档的 section 输出，请使用自己设备备份的原机固件（或直接从 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230) 下载本设备 stock/明文/补丁固件与反编译包）；使用 OrangePi 文件也能验证 key/算法，只是输出字段不同。源码树不包含固件二进制。
 
 ### 0. 前置条件
 
@@ -357,7 +357,7 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 
 - 上述地址/ROM md5 对应本次测试设备的 `WIFI_RAM_CODE_6735` 和 N9 ROM 版本；若 ROM 版本不同，按第 3 步从字符串/`0x11cf0`/`gp` 相对偏移重新定位 key table。
 - N9 key table 不是 AP efuse/PDA key；`/proc/driver/wmt_dbg` 的 `1d` 读取依赖 WMT 已初始化。
-- 本仓库不包含原版/补丁后固件二进制；可参考 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`，注意当前版本与本设备 stock 备份不同），或使用自己设备备份的原机固件；补丁固件本地生成。
+- 源码树不包含原版/补丁后固件二进制；需要现成文件时直接下载 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230)（含 stock、明文、qosfix17 和反编译包）。也可参考 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`，注意当前版本与本设备 stock 备份不同），或使用自己设备备份的原机固件。
 
 ## 原版 WiFi 固件能力分析
 
@@ -387,5 +387,5 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 
 ## 注意
 
-- 本仓库不包含任何设备固件（`WIFI_RAM_CODE_*`）、内核模块二进制、NVRAM、rootfs、生产密钥或测试密码。
+- 源码树不包含设备固件（`WIFI_RAM_CODE_*`）、内核模块二进制、NVRAM、rootfs、生产密钥或测试密码；固件、明文固件及反编译产物仅在 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230) 发布，二进制不适用仓库脚本/文档的 MIT 许可。
 - 串口脚本中的 `COM3` 只是通用默认值，请根据主机实际端口修改或传参。
