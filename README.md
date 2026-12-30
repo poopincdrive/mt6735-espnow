@@ -95,7 +95,9 @@ python3 scripts/serial_mon.py COM5
 - `reconstruct_n9_rom.py`：把 dmesg dump 日志还原为 `n9_rom_full_0_60000.bin`
 - `read_key_table_device.sh`：设备端读取 N9 key table 4 个 slot
 - `extract_key.py`：从 key table 输出解析 4 个 slot 并校验 slot0
-- `decrypt_wifi_fw.py`：解析/解密 `MTKW` 固件并做重加密 roundtrip 校验（不含 key，key 由参数/环境变量传入）
+- `decrypt_wifi_fw.py`：解析/解密 `MTKW` 固件并做重加密 roundtrip 校验；可同时输出合并明文和每段 `secN_plain.bin`（不含 key，key 由参数/环境变量传入）
+- `dump_fw_plain_runtime_device.sh`：设备端经 `/proc/driver/wmt_dbg` 从 N9 运行时内存 dump ROM 已解密的 4 个固件 section 明文
+- `reconstruct_fw_plain_runtime.py`：还原运行时 dump 为 `secN_runtime.bin`，并与主机侧解出的干净明文逐块对比
 
 > 原版 `WIFI_RAM_CODE_6735` 来源仓库：<https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`master` 分支路径 `firmware/WIFI_RAM_CODE_6735`，即 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external/blob/master/firmware/WIFI_RAM_CODE_6735>），也可以使用自己设备备份的原机固件；md5 应为 `f6557145af2103d442ee75d3b359bb3c`。本仓库不包含原版或修改后的固件二进制。
 
@@ -241,7 +243,7 @@ dmesg | grep -E 'wmt_dbg_reg_dump:(DUMP |DUMPFAIL)' | sed 's/.*wmt_dbg_reg_dump:
 
 小端拼成 16 字节即 `037a662064540df466544f95285ba2e2`。
 
-### 5. 用原版固件验证 key（逐字节 roundtrip）
+### 5. 用原版固件验证 key 并 dump 解密后的明文固件（主机侧）
 
 ```bash
 # 原版固件来自：
@@ -254,7 +256,8 @@ md5sum WIFI_RAM_CODE_6735
 # 期望 f6557145af2103d442ee75d3b359bb3c
 
 KEY=$(python3 firmware-key/extract_key.py keytable.log | awk -F= '/^slot0=/{print $2}')
-python3 firmware-key/decrypt_wifi_fw.py WIFI_RAM_CODE_6735 --key "$KEY" --out WIFI_RAM_CODE_6735.plain.bin
+python3 firmware-key/decrypt_wifi_fw.py WIFI_RAM_CODE_6735 --key "$KEY" \
+    --out WIFI_RAM_CODE_6735.plain.bin --sections-dir plain_sections
 ```
 
 期望输出：
@@ -268,13 +271,84 @@ section[2] off=0x6710 len=0x48450 dest=0xf0006000
 section[3] off=0x4eb60 len=0x19980 dest=0xf0054400
 roundtrip=OK plain_size=427152 plain_md5=a565c00d9af9cc53d321aab7709422f3
 wrote: WIFI_RAM_CODE_6735.plain.bin
+section[0]_plain md5=1c0a1231142ecfdae00e3cd5f65e493a wrote=plain_sections/sec0_plain.bin
+section[1]_plain md5=045e36857d12405519744f15d2ba9b8a wrote=plain_sections/sec1_plain.bin
+section[2]_plain md5=36c4c795c79487b1f5b673ea96abeae1 wrote=plain_sections/sec2_plain.bin
+section[3]_plain md5=2e139dae0c18afbbe5dd444806a9a7cc wrote=plain_sections/sec3_plain.bin
 ```
+
+输出文件：
+
+| 文件 | 大小 | md5 | 说明 |
+|---|---:|---|---|
+| `WIFI_RAM_CODE_6735.plain.bin` | 427152 | `a565c00d9af9cc53d321aab7709422f3` | 4 个 section 明文按文件顺序拼接的连续流 |
+| `plain_sections/sec0_plain.bin` | 8304 | `1c0a1231142ecfdae00e3cd5f65e493a` | 加载地址 `0x0006a000` |
+| `plain_sections/sec1_plain.bin` | 18000 | `045e36857d12405519744f15d2ba9b8a` | 加载地址 `0x0209f800` |
+| `plain_sections/sec2_plain.bin` | 296016 | `36c4c795c79487b1f5b673ea96abeae1` | 加载地址 `0xf0006000`（主代码段） |
+| `plain_sections/sec3_plain.bin` | 104832 | `2e139dae0c18afbbe5dd444806a9a7cc` | 加载地址 `0xf0054400` |
 
 固件格式：`MTKW` 4 字节 magic；offset 4 为 `crc32(file[8:])`；offset 8 为 section 数（4）；offset 16 起每 16 字节一个 section descriptor：`<file_offset, zero, length, dest_addr>`（小端）。`decrypt_wifi_fw.py` 会校验头的 CRC32、解析 4 个 section、连续链式解密，再按反公式重加密，只有 roundtrip 逐字节等于原固件才报告 `roundtrip=OK`。
 
 如要生成修改后的固件：在还原出的明文上打补丁，再按 `C_i = AES_128_ECB_Decrypt(K, P_i) XOR P_{i-1}`（4 段连续链式）重新加密并更新 offset 4 的 CRC32；输出 `.bin` 放到本地 `out/`，不要提交到仓库（`.gitignore` 已忽略 `*.bin`）。
 
-### 6. 复现注意事项
+### 6. 从设备运行时内存 dump 已解密的明文固件（wmt_dbg）
+
+上面的 `secN_plain.bin` 是主机侧按固件文件解出的**干净 load-time 明文**。也可以直接从设备 N9 运行时内存 dump ROM 下载后已经解密的 4 个 section（即固件在 N9 RAM/XRAM 中的实际内容），命令同样是 `/proc/driver/wmt_dbg` 的 `1d` 读，不需要改 ROM patch 或加载内核模块。
+
+```bash
+ssh root@<device> 'sh -s' < firmware-key/dump_fw_plain_runtime_device.sh > fw_plain_runtime.log
+wc -l fw_plain_runtime.log
+# 期望 106793 行 = 4 行 "# SEC ..." + 106788 行 "addr=value" + 1 行 "# DONE"
+# 注意：读取约 427KB，脚本单次最多读 0x100 words，约需 90~120 秒
+
+python3 firmware-key/reconstruct_fw_plain_runtime.py fw_plain_runtime.log \
+    --out-dir fw_plain_runtime --plain-dir plain_sections
+```
+
+脚本按 MTKW 头的 4 个 section descriptor dump：
+
+| section | 运行时起始地址 | 大小 | 读取方式 |
+|---|---|---:|---|
+| 0 | `0x0006a000` | 8304 (`0x2070`) | `1d 0006a000 100` 分块 |
+| 1 | `0x0209f800` | 18000 (`0x4650`) | `1d 0209f800 100` 分块 |
+| 2 | `0xf0006000` | 296016 (`0x48450`) | `1d f0006000 100` 分块 |
+| 3 | `0xf0054400` | 104832 (`0x19980`) | `1d f0054400 100` 分块 |
+
+每块读 `0x100` 个 32-bit word（`0x400` bytes），日志格式：
+
+```text
+# SEC 0 base=0006a000 size=8304
+0006a000=6b000046
+0006a004=74030058
+...
+# SEC 1 base=0209f800 size=18000
+...
+# DONE
+```
+
+`reconstruct_fw_plain_runtime.py` 会检查 4 个 section 的每个 word 是否齐全，写出 `fw_plain_runtime/secN_runtime.bin`，并与主机侧 `plain_sections/secN_plain.bin` 按 16 字节块对比。本次设备实测输出（具体运行时数据会随 WiFi 状态/扫描次数变化，所以运行时 md5 和块匹配数可能略有不同）：
+
+```text
+section[0] base=0x0006a000 size=8304 md5=1c0a1231142ecfdae00e3cd5f65e493a wrote=fw_plain_runtime/sec0_runtime.bin
+  compare clean vs runtime: blocks_same=519/519 diff_ranges=0
+section[1] base=0x0209f800 size=18000 md5=b6a338b57ff96a8a2e6ce6136bddbd86 wrote=fw_plain_runtime/sec1_runtime.bin
+  compare clean vs runtime: blocks_same=941/1125 diff_ranges=70
+    ...
+section[2] base=0xf0006000 size=296016 md5=d942af1ecafe0eb419989ebb987e909c wrote=fw_plain_runtime/sec2_runtime.bin
+  compare clean vs runtime: blocks_same=18415/18501 diff_ranges=35
+    ...
+section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrote=fw_plain_runtime/sec3_runtime.bin
+  compare clean vs runtime: blocks_same=6472/6552 diff_ranges=14
+    ...
+```
+
+关键点：
+
+- 运行时 dump 的 `sec0`（启动代码）与干净明文完全一致（`519/519` 块相同）。
+- `sec1`/`sec2`/`sec3` 的差异集中在运行时被改写的数据/BSS、重定位/堆/日志区域，属于预期现象；**要打补丁生成新固件，必须用主机侧解出的 `secN_plain.bin`，不要用运行时 self-modified 快照**。
+- 若设备 WiFi/WMT 未初始化，`1d` 可能返回 `DUMPFAIL` 或全 0；先完成 WiFi/WMT bring-up，并确认能读到 `0006a000` 开头为 `6b000046`（小端对应干净明文开头 `46 00 00 6b`）。
+
+### 7. 复现注意事项
 
 - 上述地址/ROM md5 对应本次测试设备的 `WIFI_RAM_CODE_6735` 和 N9 ROM 版本；若 ROM 版本不同，按第 3 步从字符串/`0x11cf0`/`gp` 相对偏移重新定位 key table。
 - N9 key table 不是 AP efuse/PDA key；`/proc/driver/wmt_dbg` 的 `1d` 读取依赖 WMT 已初始化。

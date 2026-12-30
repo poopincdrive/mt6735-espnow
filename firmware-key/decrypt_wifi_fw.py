@@ -2,7 +2,8 @@
 """Decrypt MTKW WiFi firmware (WIFI_RAM_CODE_6735) with slot0 key and verify roundtrip.
 
 Usage:
-  FW_KEY_HEX=... python3 decrypt_wifi_fw.py WIFI_RAM_CODE_6735 --out WIFI_RAM_CODE_6735.plain.bin
+  FW_KEY_HEX=... python3 decrypt_wifi_fw.py WIFI_RAM_CODE_6735 \
+      --out WIFI_RAM_CODE_6735.plain.bin --sections-dir plain_sections
   python3 decrypt_wifi_fw.py WIFI_RAM_CODE_6735 --key 037a... --out plain.bin
 
 Note: this script does not contain a firmware key; extract it from the device N9 key table
@@ -26,6 +27,8 @@ def main():
     ap.add_argument("--key", default=os.environ.get("FW_KEY_HEX", ""),
                     help="16-byte AES key hex (or env FW_KEY_HEX)")
     ap.add_argument("--out", default="WIFI_RAM_CODE_6735.plain.bin")
+    ap.add_argument("--sections-dir", default="",
+                    help="optional directory to also write secN_plain.bin per section")
     args = ap.parse_args()
 
     key_hex = args.key.strip().replace(":", "").replace(" ", "")
@@ -87,9 +90,26 @@ def main():
         print("ERROR: roundtrip verification failed", file=sys.stderr)
         sys.exit(1)
 
-    Path(args.out).write_bytes(plain)
+    out_path = Path(args.out)
+    if out_path.parent != Path("."):
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(plain)
     print(f"roundtrip=OK plain_size={len(plain)} plain_md5={hashlib.md5(plain).hexdigest()}")
     print(f"wrote: {args.out}")
+
+    if args.sections_dir:
+        sdir = Path(args.sections_dir)
+        sdir.mkdir(parents=True, exist_ok=True)
+        pos = 0
+        for i, (off, zero, ln, dest) in enumerate(descs):
+            sec = bytes(plain[pos:pos + ln])
+            pos += ln
+            sec_path = sdir / f"sec{i}_plain.bin"
+            sec_path.write_bytes(sec)
+            print(f"section[{i}]_plain md5={hashlib.md5(sec).hexdigest()} wrote={sec_path}")
+        if pos != len(plain):
+            print("ERROR: section split did not consume all plaintext", file=sys.stderr)
+            sys.exit(1)
 
 if __name__ == "__main__":
     main()
