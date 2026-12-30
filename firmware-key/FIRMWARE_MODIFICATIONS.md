@@ -90,7 +90,7 @@ qosfix17 包含 relocated ESP-NOW handler：
 以下问题没有改固件：
 
 - **P2P STA 约 30 秒断开**：固件 BSS+0x190 的 30 秒 connect-timeout 定时器仍然存在；clean6 驱动在 P2P join complete 调 `nicPmIndicateBssConnected(P2P)`、并在 legacy AP beacon 分支补 PM 指示来取消该定时器。
-- **AP 删除触发 CONNSYS reset**：由驱动 patch 0004（`p2pFsmWaitApStopped()` 等）修复，不是固件改动。
+- **AP 删除触发 CONNSYS reset**：由 `mt6735-4gdoogle` 驱动中的 AP 删除稳定性修复（`p2pFsmWaitApStopped()` 等）修复，不是固件改动。
 - **WiFi 载荷加解密/下载密钥**：仍使用原版 N9 key table slot0；qosfix17 没有改静态 key table 或下载加密协议，只是改了固件文件内容并重新加密。
 
 ## 4. 未改动/不要混淆的部分

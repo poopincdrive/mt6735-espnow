@@ -9,25 +9,27 @@
 - 多 peer LMK 轮换、PN 递增与防重放；
 - AP 接口直接删除不触发 CONNSYS 复位（可选稳定性补丁）。
 
-下面区分“必须补丁”“可选补丁”和“不是补丁但必须配套的组件”。
+下面区分“必须改动”“可选改动”和“不是补丁但必须配套的组件”。
 
-## 1. 最低补丁集合总表
+> **驱动补丁说明**：`wlan_gen2` 的 mainline 移植只在 <https://github.com/poopincdrive/mt6735-4gdoogle> 维护；该仓库当前 commit `f6e71854c6f667b9fca3b6ec095dade9c809b7a3` 已经包含下面列出的全部 ESP-NOW/AP 改动以及 clean6，不需要再单独应用补丁。3.18 内核的旧 WiFi 驱动 API/代码结构不同，这些改动也不适用于 3.18 树。本仓库不再单独存放/维护 `patches/kernel/0001~0004` 文件，下面仅说明“为什么需要这些改动”，供审计和理解驱动行为。
 
-| 层 | 改动 | 是否必须 | 作用 |
+## 1. 最低改动集合总表
+
+| 层 | 改动（已在 `mt6735-4gdoogle` 驱动树中） | 是否必须 | 作用 |
 |---|---|---|---|
-| cfg80211 | `patches/kernel/0001-wifi-cfg80211-allow-vendor-and-protected-action-frames-while-unconnected.patch` | **必须** | 允许未连接的 STA/P2P_CLIENT 发送 vendor Action 和 Protected Action（加密 ESP-NOW 帧 offset 24 是 CCMP PN0，不是 category，原 `mlme.c` 会拒绝） |
-| wlan_gen2 驱动 | `patches/kernel/0002-wlan-gen2-espnow-rx-action-no-ack-and-protected-action.patch` | **必须** | 默认 mgmt stype 注册 Action No Ack (`0xE0`)；`nic_rx.c` 分发 `0xE0`、对 Protected Action 跳过明文 category 解析并转交 cfg80211；mgmt filter 映射 |
-| wlan_gen2 驱动 | `patches/kernel/0003-wlan-gen2-roc-channel-handling-for-espnow-tx.patch` | **必须**（需要 ROC / 未连接发送时） | 修复 unconnected ESP-NOW TX 的 ROC：已有 ROC 返回 `-EBUSY`、清零请求、`eSco=CHNL_EXT_SCN`、ROC ready/expired 使用事件自带信道并判空 |
-| WiFi 固件 | Protected Action RX bypass hook（`f004de80` + `f00670cc` 指针） | **完整加密双向必须** | 绕开原版固件把 Protected Action 帧 offset 24 的 PN0 当 Action category 做白名单过滤的问题；解决 `ESP32 → MT6735` 加密帧大量丢失 |
-| wlan_gen2 驱动 | `patches/kernel/0004-wlan-gen2-fix-connsys-reset-on-active-ap-delete.patch` | 可选/建议 | 串行化 AP stop 与 P2P teardown，修复直接 `iw dev ap0 del` 触发 TX DMA timeout + CONNSYS whole-chip reset；先 `ap stop` 再删可规避，不属于 ESP-NOW 协议本身 |
+| cfg80211 | `net/wireless/mlme.c` 放行配置（原历史补丁 0001） | **必须** | 允许未连接的 STA/P2P_CLIENT 发送 vendor Action 和 Protected Action（加密 ESP-NOW 帧 offset 24 是 CCMP PN0，不是 category，原 `mlme.c` 会拒绝）；使用 `mt6735-4gdoogle` 构建的 `cfg80211.ko` 已包含 |
+| wlan_gen2 驱动 | RX 通路（原历史补丁 0002） | **必须** | 默认 mgmt stype 注册 Action No Ack (`0xE0`)；`nic_rx.c` 分发 `0xE0`、对 Protected Action 跳过明文 category 解析并转交 cfg80211；mgmt filter 映射 |
+| wlan_gen2 驱动 | ROC 信道处理（原历史补丁 0003） | **必须**（需要 ROC / 未连接发送时） | 修复 unconnected ESP-NOW TX 的 ROC：已有 ROC 返回 `-EBUSY`、清零请求、`eSco=CHNL_EXT_SCN`、ROC ready/expired 使用事件自带信道并判空 |
+| WiFi 固件 | Protected Action RX bypass hook（`f004de80` + `f00670cc` 指针） | **完整加密双向必须** | 绕开原版固件把 Protected Action 帧 offset 24 的 PN0 当 Action category 做白名单过滤的问题；解决 `ESP32 → MT6735` 加密帧大量丢失；已包含在 qosfix17 release 固件 |
+| wlan_gen2 驱动 | AP 删除稳定性（原历史补丁 0004） | 可选/建议（已包含） | 串行化 AP stop 与 P2P teardown，修复直接 `iw dev ap0 del` 触发 TX DMA timeout + CONNSYS whole-chip reset；先 `ap stop` 再删可规避，不属于 ESP-NOW 协议本身 |
 | 用户态 | `src/espnow_sec.c` | 完整功能必须 | 实现 ESP-NOW CCMP、v1/v2 解析/重组、PMK+LMK、PN 状态、64 位防重放窗口；仅靠 `espnow_tx`/`espnow_exact` 不能完成加密接收 |
-| ESP32-C3 | `esp32/espnow_c3_enc6/espnow_c3_enc6.ino` + Arduino-ESP32 core 3.3.2 | 完整 v2/长包必须 | core 2.0.10 对加密 v2 只回传首片；3.3.2 才能完整处理 240/300/800/1470B 长包；板型 `AirM2M_CORE_ESP32C3` |
+| ESP32-C3 | `esp32/espnow_c3_enc6/espnow_c3_enc6.ino` + Arduino-ESP32 core 3.3.2 | 完整 v2/长包必须 | core 2.0.10 对加密 v2 只回传首片；3.3.2 才能完整处理 240/300/800/1470B 长包；板型 `AirM2M_CORE_ESP32C3`；FQBN 带 `:CDCOnBoot=cdc` |
 
-> 当前 `mt6735-4gdoogle` 驱动树（commit `f6e71854c6f667b9fca3b6ec095dade9c809b7a3` 及更早的 ESP-NOW 提交）已经包含 0001~0004 对应的全部改动，不需要在最新树上重复打补丁。独立补丁文件放在本仓库 `patches/kernel/`，用于审阅或从旧基线重建。
+> 使用方式：直接拉取 `mt6735-4gdoogle` commit `f6e71854c6f667b9fca3b6ec095dade9c809b7a3` 构建/部署配套的 `cfg80211.ko` 和 `wlan_gen2.ko` 即可，不需要在本仓库找补丁文件，也不要把这些改动硬套到 3.18 内核。
 
-## 2. 驱动补丁细节
+## 2. 驱动侧改动说明（仅供审计，不需要应用补丁）
 
-### 2.1 `0001`：cfg80211 放行未连接 Action
+### 2.1 cfg80211 放行未连接 Action（原 0001）
 
 修改文件：`net/wireless/mlme.c`。
 
@@ -35,9 +37,9 @@
 - 允许 category `0x7f` 的 vendor-specific Action；
 - 允许 `IEEE80211_FCTL_PROTECTED` 的 Protected Action（加密 ESP-NOW 必需）。
 
-该改动位于 `cfg80211`，需要重新编译/部署 `cfg80211.ko`（若内核内置则重编内核），只替换 `wlan_gen2.ko` 不够。
+该改动位于 `cfg80211`，所以驱动仓库必须同时提供/构建配套的 `cfg80211.ko`（若内核内置则重编内核），只替换 `wlan_gen2.ko` 不够。
 
-### 2.2 `0002`：wlan_gen2 RX 通路
+### 2.2 wlan_gen2 RX 通路（原 0002）
 
 修改文件：
 
@@ -46,7 +48,7 @@
 - `nic/nic_rx.c`：RX subtype `1110` → `nicRxProcessActionFrame`；对带 `MASK_FC_PROTECTED_FRAME` 的帧跳过明文 category 解析，按 network index 交给 `aisFuncValidateRxActionFrame()` / `p2pFuncValidateRxActionFrame()`；
 - `os/linux/gl_kal.c`：mgmt RX trace 增加 Action No Ack 名称。
 
-### 2.3 `0003`：未连接 STA 的 ROC 信道处理
+### 2.3 未连接 STA 的 ROC 信道处理（原 0003）
 
 修改文件：
 
@@ -54,7 +56,7 @@
 - `os/linux/gl_p2p_cfg80211.c`：清空 P2P ROC 请求；
 - `os/linux/gl_kal.c`：`kalReadyOnChannel()` / `kalRemainOnChannelExpired()` 使用 ROC 事件信道（不再覆盖为 AIS 当前信道），并检查 channel 指针是否为空。
 
-### 2.4 `0004`：AP 删除稳定性（可选）
+### 2.4 AP 删除稳定性（原 0004，可选）
 
 修改文件：`p2p_fsm.c/.h`、`gl_p2p.c`、`gl_kal.c`、`p2p_func.c`。
 
@@ -62,7 +64,7 @@
 - mgmt frame filter 更新与 `p2pRemove()` 串行化/判空；
 - 避免直接删除运行中 `ap0` 触发 `TX DMA Timeout` → `CONNSYS whole-chip reset`、UAF Oops。
 
-不删除运行中的 AP 时可以不看这个补丁；生产环境建议保留。
+不删除运行中的 AP 时可以不依赖这个改动；生产环境建议使用包含它的驱动仓库版本。
 
 ## 3. 固件最低补丁：Protected Action bypass hook
 
@@ -154,7 +156,7 @@ scripts/build_espnow_sec.sh <kernel-source-root>
 
 ## 5. 最小验证流程
 
-1. 确认驱动版本/补丁：`cfg80211.ko` 含 `0001`，`wlan_gen2.ko` 含 `0002/0003`（可选 `0004`）；设备模块记得成对替换并重启/重载。
+1. 确认驱动版本：使用 `mt6735-4gdoogle` 配套的 `cfg80211.ko`（含未连接 Action 放行）和 `wlan_gen2.ko`（含 Action No Ack/Protected Action RX、ROC 处理，以及已包含的 AP 删除稳定性修复）；设备模块成对替换并重启/重载。
 2. 确认固件：当前 release `qosfix17` 或按第 3 节构建的带 hook 固件；确认 `wlan0` 正常 probe。
 3. 设备启动 AP 接口（例如 `ap0`）或用未连接 `wlan0` 做 ROC；与 ESP32 固定同信道。
 4. 运行 `espnow_sec selftest` 通过。
