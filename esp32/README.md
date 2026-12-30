@@ -18,19 +18,25 @@ esp32/
 
 ## 编译环境 / 测试硬件（实测配置）
 
-> 注意：测试板是**合宙（AirM2M）ESP32-C3 核心板**，Arduino 板型型号为 **`AirM2M_CORE_ESP32C3`**，不是通用的 `ESP32C3 Dev Module`。仓库不包含合宙板型包 / `boards.txt` / `variants/` 或 bootloader 二进制，需要在 Arduino IDE 或 arduino-cli 中安装/选择包含 `AirM2M_CORE_ESP32C3` 的合宙板型包。
+> 注意：测试板是**合宙（AirM2M）ESP32-C3 核心板**，Arduino 板型是 **`AirM2M_CORE_ESP32C3`**，不是通用的 `ESP32C3 Dev Module`。本机测试使用的 `esp32:esp32` core（`2.0.10-cn` 与 `3.3.2-cn`）的 `boards.txt` 已经包含 `AirM2M_CORE_ESP32C3` 板型定义；仓库本身不包含 `boards.txt`/`variants/` 或 bootloader 二进制。
 
 - 开发板：合宙（AirM2M）ESP32-C3 核心板（4MB Flash）
-- **正确 Arduino 板型：`AirM2M_CORE_ESP32C3`**（不要选成通用的 `ESP32C3 Dev Module`）
-  - FQBN 可用 `arduino-cli board listall | grep AirM2M_CORE_ESP32C3` 查询（格式为 `<package>:<platform>:AirM2M_CORE_ESP32C3`）
-  - 之前测试记录中曾误用了通用板型 `esp32:esp32:esp32c3:CDCOnBoot=cdc`（`ESP32C3 Dev Module` + CDC On Boot），这不是合宙核心板的正确板型；板型选错会导致 bootloader/Flash/分区参数不匹配，之前遇到的启动复位循环很可能就是选错板型造成的
-- 串口：测试主机使用板载 USB 串口（当时枚举为 `COM135`，115200；不同主机/线缆按实际端口修改）
-- 代码本身没有 GPIO/外设依赖，只用 `Serial` + WiFi/ESP-NOW，**板型差异主要在 Arduino 板型包/编译/烧录配置，不在例程代码逻辑**
+- **正确 Arduino 板型：`AirM2M_CORE_ESP32C3`**（不要选成通用 `ESP32C3 Dev Module`）
+  - 默认 FQBN：`esp32:esp32:AirM2M_CORE_ESP32C3`
+  - 若使用板载原生 USB Serial/JTAG 作为 `Serial` 控制台：`esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`（板型默认 `CDCOnBoot=Disabled`）
+  - 之前测试记录中曾误用了通用板型 `esp32:esp32:esp32c3:CDCOnBoot=cdc`（`ESP32C3 Dev Module`），这不是合宙核心板的正确板型；板型选错会导致 bootloader/Flash/分区参数不匹配，之前遇到的启动复位循环很可能就是选错板型造成的
+- 板型默认参数（来自 `esp32/3.3.2-cn/boards.txt` 的 `AirM2M_CORE_ESP32C3` 条目）：
+  - Flash：4MB、`dio`、80MHz
+  - PartitionScheme：`default`（Default 4MB with spiffs，1.2MB APP / 1.5MB SPIFFS，最大 app 1,310,720 B）
+  - bootloader 地址：`0x0`
+  - CPU：160MHz
+- 串口：测试主机当时枚举为 `COM135`，115200；不同主机/线缆按实际端口修改
+- 代码本身没有 GPIO/外设依赖，只用 `Serial` + WiFi/ESP-NOW，**板型差异主要在 Arduino 板型选择/编译/烧录配置，不在例程代码逻辑**
 - Arduino-ESP32 core（历史测试记录）：
   - `espnow_c3_enc6`：`3.3.2-cn`（ESP-IDF 5.5）
   - 早期 `espnow_c3_node` / `enc4`：`2.0.10-cn`（ESP-IDF 4.4）
   - `archive/` 中 `enc5` 起适配 core 3.x 回调签名
-  - 如果 `AirM2M_CORE_ESP32C3` 板型包自带 core 版本，以该板型包的 core 为准；注意 core 2.x/3.x 的 ESP-NOW 回调签名和 v2 长包支持差异
+  - 注意 core 2.x/3.x 的 ESP-NOW 回调签名和 v2 长包支持差异
 - 实测固定信道：`3`（2422 MHz）（可通过串口命令 `c <ch>` 或修改 peer channel 调整）
 
 正确板型 `AirM2M_CORE_ESP32C3` 下应使用该板型自己的 Flash/bootloader/分区配置；换用其他 ESP32-C3 板时再按对应板型修改，不能混用不同板型的参数。
@@ -62,9 +68,9 @@ esp32/
 
 ## 烧录注意事项（合宙 ESP32-C3 核心板）
 
-- **优先在 Arduino IDE / arduino-cli 里选择正确的 `AirM2M_CORE_ESP32C3` 板型**，由板型自带的 bootloader/Flash/分区配置生成并烧录。
-- 之前使用通用 `ESP32C3 Dev Module` 板型时，曾遇到 arduino-cli 新生成 bootloader 启动后复位循环，并临时改用旧 bootloader + 旧 4MB 分区表 + `boot_app0.bin`、app 偏移 `0x10000` 绕过；该问题很可能来自板型选错，使用正确的 `AirM2M_CORE_ESP32C3` 板型后应重新用板型默认配置验证，不必直接套用旧 Dev Module 的参数。
-- 如果仍需手动 esptool 烧录，请按 `AirM2M_CORE_ESP32C3` 板型生成的 bootloader/分区偏移和 Flash 参数操作（串口按实际修改）：
+- **优先在 Arduino IDE / arduino-cli 里选择正确的 `AirM2M_CORE_ESP32C3` 板型**，由板型自带的 bootloader/Flash/分区配置生成并烧录（默认 4MB、`dio`、`default` 分区）。
+- 之前使用通用 `ESP32C3 Dev Module` 板型时，曾遇到 arduino-cli 新生成 bootloader 启动后复位循环，并临时改用旧 bootloader + 旧 4MB 分区表 + `boot_app0.bin`、app 偏移 `0x10000` 绕过；该问题很可能来自板型选错。使用正确的 `AirM2M_CORE_ESP32C3` 板型后应重新用板型默认配置验证，不必直接套用旧 Dev Module 的参数。
+- 如果仍需手动 esptool 烧录，请按 `AirM2M_CORE_ESP32C3` 板型生成的 bootloader/分区偏移和 Flash 参数操作（默认 4MB/dio/80MHz、app 偏移 `0x10000`；串口按实际修改）：
 
 ```bash
 python -m esptool --chip esp32c3 --port COM3 --baud 115200 \
