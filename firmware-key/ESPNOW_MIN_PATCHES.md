@@ -148,7 +148,7 @@ scripts/build_espnow_sec.sh <kernel-source-root>
 ### 4.2 ESP32-C3
 
 - sketch：`esp32/espnow_c3_enc6/espnow_c3_enc6.ino`
-- board：`AirM2M_CORE_ESP32C3`，FQBN `esp32:esp32:AirM2M_CORE_ESP32C3`（需要 USB 串口时 `:CDCOnBoot=cdc`）
+- board：`AirM2M_CORE_ESP32C3`，FQBN `esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`（板载 Type-C 是原生 USB Serial/JTAG，必须启用 CDC On Boot 才能让应用 `Serial` 走 Type-C）
 - Arduino-ESP32 core：`3.3.2`（v2 长包完整重组必需）
 - 默认目标 MAC：`MTK_MAC = 00:0a:f5:90:53:43`，按实际设备修改
 

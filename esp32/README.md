@@ -23,7 +23,8 @@ esp32/
 - 开发板：合宙（AirM2M）ESP32-C3 核心板（4MB Flash）
 - **正确 Arduino 板型：`AirM2M_CORE_ESP32C3`**（不要选成通用 `ESP32C3 Dev Module`）
   - **板载 USB Type-C 串口必须使用的 FQBN**：`esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`
-  - 板载 USB Type-C 接的是 ESP32-C3 原生 USB Serial/JTAG（不是 CH340/CP2102 串口桥）。板型默认 `CDCOnBoot=Disabled` → `ARDUINO_USB_CDC_ON_BOOT=0` → Arduino 的 `Serial` 实际是 **UART0**，Type-C 口不会有 `Serial` 输出。必须把 `CDC On Boot` 设为 `Enabled`（FQBN 加 `:CDCOnBoot=cdc`），此时 `ARDUINO_USB_CDC_ON_BOOT=1`，`Serial` 才映射到 `HWCDCSerial`，走板载 Type-C USB CDC。
+  - 板载 USB Type-C 接的是 ESP32-C3 原生 USB Serial/JTAG（不是 CH340/CP2102 串口桥），测试主机的 `COM135` 就是它；实测 `espnow_c3_enc6` 构建产物中也能看到构建 FQBN 字符串 `esp32:esp32:esp32c3:CDCOnBoot=cdc` 以及 `usb_serial_jtag`/`USB_DM`/`USB_DP` 符号，说明当时烧录的测试固件确实启用了 USB CDC。
+  - 注意区分：即使 `CDCOnBoot=Disabled`，ROM/bootloader 的 USB Serial/JTAG 仍会让 Type-C 枚举出 COM 口（可烧录/进入 bootloader）；但此时 `ARDUINO_USB_CDC_ON_BOOT=0`，Arduino 的 `Serial` 实际映射到 **UART0**，应用启动后的 `Serial` 日志不会从 Type-C 输出。必须把 `CDC On Boot` 设为 `Enabled`（FQBN 加 `:CDCOnBoot=cdc`），此时 `Serial` 才映射到 `HWCDCSerial`，走板载 Type-C USB CDC。
   - ESP32-C3 在 `platform.txt` 中固定 `-DARDUINO_USB_MODE=1`（Hardware CDC and JTAG），所以不需要额外选 USB Mode；`Serial.begin(115200)` 中的波特率对 USB CDC 只是兼容参数，实际速率由 USB 决定，主机终端按 115200 打开即可。
   - 当前 `espnow_c3_enc6.ino` / `espnow_c3_node.ino` 顶部已加入编译期检查：`#if !ARDUINO_USB_CDC_ON_BOOT` 直接 `#error`，如果用默认 FQBN（不带 `CDCOnBoot=cdc`）编译会报错，避免刷出 Type-C 串口无输出的固件。
   - 之前测试记录中曾误用了通用板型 `esp32:esp32:esp32c3:CDCOnBoot=cdc`（`ESP32C3 Dev Module`），这不是合宙核心板的正确板型；板型选错会导致 bootloader/Flash/分区参数不匹配，之前遇到的启动复位循环很可能就是选错板型造成的

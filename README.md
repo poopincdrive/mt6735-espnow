@@ -385,7 +385,7 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 - `patches/kernel/0003-...patch`：未连接 STA 的 ROC 信道处理（`-EBUSY` 防重入、清空请求、使用 ROC 事件信道）
 - 固件 Protected Action bypass hook：handler 放 `0xf004de80`，跳转 `0xf004de7c`→`0xf004df66`，Action 表指针 `0xf00670cc` `0xf002faac`→`0xf004de80`（已包含在 qosfix17 release 固件中；旧的 `espnow_fix_aes.bin` 位置不安全，勿用于 WPA2）
 - 用户态：`src/espnow_sec.c`（CCMP/PMK+LMK/v1/v2/64 位防重放窗口）；`scripts/build_espnow_sec.sh`
-- ESP32：`esp32/espnow_c3_enc6/`，`AirM2M_CORE_ESP32C3`，Arduino-ESP32 core 3.3.2
+- ESP32：`esp32/espnow_c3_enc6/`，`AirM2M_CORE_ESP32C3`，FQBN `esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`，Arduino-ESP32 core 3.3.2
 - `0004-...patch` 是可选的 AP 删除稳定性补丁，不直接属于 ESP-NOW 协议
 
 当前 `mt6735-4gdoogle` 驱动树 commit `f6e71854c6f667b9fca3b6ec095dade9c809b7a3` 已包含 0001~0004 与 clean6，不需要重复打补丁。注意：qosfix17 的固件 hook 已集成，但 `ESP32 → MT6735` 加密单播的 30/30 长测回归尚未完成，验证步骤见文档第 5 节。
