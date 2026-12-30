@@ -10,6 +10,7 @@
 - 解密/校验流程见 [README](../README.md) 的“从设备 N9 ROM 获取 WiFi 固件解密 key（完整复现流程）”；原版固件来源为 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external> 的 `firmware/WIFI_RAM_CODE_6735`。
 
 > 说明：本分析来自对原版固件解密明文的静态分析（字符串、section 布局、已有反汇编/内存调试记录）以及原版固件实机兼容性测试。  
+> 本文统一称测试设备为 **MT6735 设备**（MT6735M + MT6625L 的 4G 便携 WiFi 设备）；历史日志、旧源码标识或早期笔记中出现的 “WOO” 只是该设备的早期内部代号，指的就是 MT6735 设备。  
 > “固件里有代码路径/字符串”不等于“当前 mainline 驱动和用户态已经暴露或验证”，下文会明确区分。
 
 ## 1. 结论摘要
@@ -24,8 +25,8 @@
 4. 安全能力方面，原版固件具备 RSN/4-way/EAPOL、CCMP/TKIP/WEP（以及 WAPI 相关代码路径）、PMF/BIP 等；**未发现 WPA3/SAE/OWE/GCMP、802.11ac(VHT)/HE、MU-MIMO/Beamforming、Mesh 等新特性实现证据**。
 5. ESP-NOW 不是原版固件的原生一等公民，只是复用 802.11 vendor-specific Action 帧路径：
    - 明文 ESP-NOW v1/v2 在驱动补丁配合下可双向工作（使用原版固件即可）；
-   - WOO → ESP32 的 CCMP 加密单播可工作；
-   - ESP32 → WOO 的加密 Protected Action 帧会在原版固件层被 category/PN0 过滤，可靠性很低（实测 9/30），需要额外固件/ROM 补丁。
+   - MT6735 设备 → ESP32 的 CCMP 加密单播可工作；
+   - ESP32 → MT6735 设备的加密 Protected Action 帧会在原版固件层被 category/PN0 过滤，可靠性很低（实测 9/30），需要额外固件/ROM 补丁。
 6. 原版固件 + clean6 驱动本次仅复测了**基本 AIS STA 关联和 ping**（通过）；其余高级角色/并发的实测记录来自带补丁固件，详见第 6 节能力矩阵。
 
 ## 2. 固件容器与加载布局
@@ -157,11 +158,11 @@ nettype 2 在原版固件中有多处 BOW 专用假设：
 | 场景 | 结果 | 原因 |
 |---|---|---|
 | 明文 v1/v2（Action / Action No Ack）双向 | 通过（配驱动补丁） | 原版固件管理帧通路可用 |
-| WOO → ESP32 CCMP 加密单播 | 通过 | 发送方向由驱动构造 Protected Action，固件按普通管理帧发出 |
-| ESP32 → WOO CCMP 加密单播 | 不可靠（实测 9/30） | 原版固件把 Protected Action 帧偏移 24 的 CCMP PN0 当成 Action category 做白名单过滤；PN0 不在白名单（实测含 1,2,4,5,6,7,8,10,17,127）即丢弃 |
+| MT6735 设备 → ESP32 CCMP 加密单播 | 通过 | 发送方向由驱动构造 Protected Action，固件按普通管理帧发出 |
+| ESP32 → MT6735 设备 CCMP 加密单播 | 不可靠（实测 9/30） | 原版固件把 Protected Action 帧偏移 24 的 CCMP PN0 当成 Action category 做白名单过滤；PN0 不在白名单（实测含 1,2,4,5,6,7,8,10,17,127）即丢弃 |
 | 完整双向加密 ESP-NOW | 需要额外固件/ROM 补丁 | 需要绕过或修正固件的 category/PN0 过滤位置；原版固件不能稳定做到 |
 
-因此：**原版固件 + 驱动补丁可以完成明文 ESP-NOW 和 WOO→ESP32 加密，但不能完成可靠的 ESP32→WOO 加密 ESP-NOW**。
+因此：**原版固件 + 驱动补丁可以完成明文 ESP-NOW 和 MT6735 设备→ESP32 加密，但不能完成可靠的 ESP32→MT6735 设备加密 ESP-NOW**。
 
 ## 7. 原版固件能力矩阵（含实测边界）
 
@@ -176,8 +177,8 @@ nettype 2 在原版固件中有多处 BOW 专用假设：
 | 同 AP 双 STA（同一 BSSID） | 只按 TA 查 STA_REC，不支持 | 不可直接使用 | 需 qosfix17 `lookup_rx`/`lookup_key` |
 | BSS2 WPA2/CCMP AP | 原版 BOW 路径不适用于普通 AP | 不可直接使用 | 需 qosfix9+ 及 group key 路由补丁 |
 | 明文 ESP-NOW v1/v2 双向 | Action 帧路径存在 | 配驱动补丁通过 | 原版固件可保留 |
-| WOO → ESP32 加密 ESP-NOW | 发送路径可用 | 配驱动补丁通过 | 原版固件可保留 |
-| ESP32 → WOO 加密 ESP-NOW | 被 category/PN0 过滤 | 不可靠（9/30） | 需固件/ROM 补丁 |
+| MT6735 设备 → ESP32 加密 ESP-NOW | 发送路径可用 | 配驱动补丁通过 | 原版固件可保留 |
+| ESP32 → MT6735 设备加密 ESP-NOW | 被 category/PN0 过滤 | 不可靠（9/30） | 需固件/ROM 补丁 |
 | TDLS / RRM / GSCAN / NLO / WOW / ARP offload | 固件代码/字符串存在 | 当前 mainline 移植未验证 | 驱动/固件命令未接入或未启用 |
 | WPA3 / SAE / OWE / 802.11ac / 802.11ax | 未发现实现证据 | 不支持 | 按原版固件能力边界处理 |
 | 5G 频段 | 固件含频段/信道管理代码 | stock 未单独复测 | 5G ch36 在带补丁双 AP bring-up 中验证过 |

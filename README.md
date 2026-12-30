@@ -16,7 +16,7 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
   - `wlan/gen2/nic/nic_rx.c`：把 Action No Ack (`0xE0`) 分发给 `nicRxProcessActionFrame`；支持带 CCMP 头的受保护 action frame 转发。
   - `wlan/gen2/os/linux/gl_init.c`、`gl_p2p.c`：`mgmt_stypes` 增加 Action + Action No Ack 接收位。
   - `wlan/gen2/os/linux/gl_cfg80211.c`、`gl_p2p_cfg80211.c`：`update_mgmt_frame_registrations` 把 Action / Action No Ack 映射到固件的 `PARAM_PACKET_FILTER_ACTION_FRAME`。
-- 驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；但原版 MT6630 主固件仍有 Action category/PN0 过滤，`ESP32 → WOO` 加密单播不可靠，完整双向加密 ESP-NOW 需要配套固件/ROM patch。本仓库提供固件解密 key 提取与固件加解密验证工具（见下文），固件补丁流程需配合自己的原版固件本地生成。
+- 驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；但原版 MT6630 主固件仍有 Action category/PN0 过滤，`ESP32 → MT6735 设备` 加密单播不可靠，完整双向加密 ESP-NOW 需要配套固件/ROM patch。本仓库提供固件解密 key 提取与固件加解密验证工具（见下文），固件补丁流程需配合自己的原版固件本地生成。
 
 ## 目录结构
 
@@ -364,7 +364,7 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 - 固件内包含 WPA/WPA2 RSN、WMM/QoS、AMPDU/Block Ack、扫描/PNO/GSCAN、省电/UAPSD/WOW/ARP offload、P2P、BOW、TDLS、RRM、LTE/BT 共存等代码路径；未发现 WPA3/SAE/802.11ac 等实现证据。TDLS/RRM/GSCAN 等在当前 mainline 移植中未验证。
 - 资源上限：20 个 STA_REC/AID（多 BSS 共享）、2 个硬件 BSSID match slot（own-MAC 3 slot）、单射频同信道约束。
 - 原版固件的并发限制：AIS+P2P 双 AP 默认 beacon 都走 queue 7 会冲突；同 AP 双 STA 只按 TA/MAC 查找 STA_REC/key；BSS2/nettype 2 有 BOW +6 字节 header、NULL STA_REC assert、无周期 beacon 等问题。这些都需要固件补丁，不能视为原版已有能力。
-- ESP-NOW：原版固件 + 驱动补丁可做明文双向和 WOO→ESP32 加密；ESP32→WOO 加密帧被固件 category/PN0 过滤（实测 9/30），完整双向加密仍需固件/ROM 补丁。
+- ESP-NOW：原版固件 + 驱动补丁可做明文双向和 MT6735 设备→ESP32 加密；ESP32→MT6735 设备加密帧被固件 category/PN0 过滤（实测 9/30），完整双向加密仍需固件/ROM 补丁。
 - 实测边界：原版固件 + clean6 驱动本次确认了基本 AIS STA 关联/ping；三 BSS、BSS2 AP、同 AP 双 STA 等结果来自带 qosfix 补丁的固件。
 
 ## 相关仓库与驱动支持

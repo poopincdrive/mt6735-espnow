@@ -1,8 +1,8 @@
-// ESP32-C3 ESP-NOW test node for MT6735/WOO interoperability tests.
+// ESP32-C3 ESP-NOW test node for MT6735 interoperability tests.
 // Arduino-ESP32 core 2.0.10 (old esp_now callback signature).
 // Commands over USB serial (115200):
 //   b <text>   broadcast ESP-NOW payload
-//   u <text>   unicast ESP-NOW payload to WOO wlan0 MAC 00:0a:f5:90:53:43
+//   u <text>   unicast ESP-NOW payload to MT6735 wlan0 MAC 00:0a:f5:90:53:43
 //   h          help
 #define LOG_LOCAL_LEVEL ESP_LOG_VERBOSE
 #include <WiFi.h>
@@ -13,18 +13,18 @@
 
 static uint8_t g_channel = 3;
 
-static const uint8_t WOO_MAC[6] = {0x00, 0x0a, 0xf5, 0x90, 0x53, 0x43};
+static const uint8_t MTK_MAC[6] = {0x00, 0x0a, 0xf5, 0x90, 0x53, 0x43};
 static const uint8_t P2P_MAC[6] = {0x02, 0x0a, 0xf5, 0x90, 0x53, 0x43};
 static const uint8_t BCAST_MAC[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
-/* ESP-NOW CCMP test keys (16 bytes, ASCII). Must match WOO tool. */
+/* ESP-NOW CCMP test keys (16 bytes, ASCII). Must match MT6735 device tool. */
 static const uint8_t PMK_KEY[16] = {
   'p','m','k','1','2','3','4','5','6','7','8','9','0','1','2','3'
 };
 static const uint8_t LMK_KEY[16] = {
   'l','m','k','1','2','3','4','5','6','7','8','9','0','1','2','3'
 };
-static bool g_wooEncrypt = false;
+static bool g_mtkEncrypt = false;
 
 static void printMac(const uint8_t *mac) {
   Serial.printf("%02X:%02X:%02X:%02X:%02X:%02X",
@@ -83,21 +83,21 @@ static bool addPeer(const uint8_t *mac) {
   return addPeerCfg(mac, false);
 }
 
-static void printWooPeer(const char *tag) {
+static void printMtkPeer(const char *tag) {
   esp_now_peer_info_t q;
   memset(&q, 0, sizeof(q));
-  esp_err_t gerr = esp_now_get_peer(WOO_MAC, &q);
+  esp_err_t gerr = esp_now_get_peer(MTK_MAC, &q);
   Serial.printf("%s get_err=%d encrypt=%d lmk=", tag, (int)gerr, q.encrypt ? 1 : 0);
   for (int i = 0; i < 16; i++) Serial.printf("%02x", q.lmk[i]);
   Serial.println();
 }
 
-static bool setWooEncrypt(bool enc) {
-  esp_now_del_peer(WOO_MAC);
-  bool ok = addPeerCfg(WOO_MAC, enc);
-  g_wooEncrypt = enc;
-  Serial.printf("WOO_PEER_SET encrypt=%d ok=%d\n", enc ? 1 : 0, ok ? 1 : 0);
-  printWooPeer("WOO_PEER_INFO");
+static bool setMtkEncrypt(bool enc) {
+  esp_now_del_peer(MTK_MAC);
+  bool ok = addPeerCfg(MTK_MAC, enc);
+  g_mtkEncrypt = enc;
+  Serial.printf("MTK_PEER_SET encrypt=%d ok=%d\n", enc ? 1 : 0, ok ? 1 : 0);
+  printMtkPeer("MTK_PEER_INFO");
   return ok;
 }
 
@@ -130,7 +130,7 @@ void setup() {
   Serial.printf(" channel=%d\n", g_channel);
 
   addPeer(BCAST_MAC);
-  addPeer(WOO_MAC);
+  addPeer(MTK_MAC);
   addPeer(P2P_MAC);
 }
 
@@ -154,13 +154,13 @@ static void setChannel(int ch) {
     return;
   }
   esp_now_del_peer(BCAST_MAC);
-  esp_now_del_peer(WOO_MAC);
+  esp_now_del_peer(MTK_MAC);
   esp_now_del_peer(P2P_MAC);
   g_channel = (uint8_t)ch;
   esp_err_t err = esp_wifi_set_channel(g_channel, WIFI_SECOND_CHAN_NONE);
   Serial.printf("CHANNEL_SET ch=%d rc=%d\n", g_channel, (int)err);
   addPeer(BCAST_MAC);
-  if (g_wooEncrypt) setWooEncrypt(true); else addPeer(WOO_MAC);
+  if (g_mtkEncrypt) setMtkEncrypt(true); else addPeer(MTK_MAC);
   addPeer(P2P_MAC);
 }
 
@@ -223,7 +223,7 @@ static void handleLine(char *line) {
   } else if (line[0] == 'x' && (line[1] == ' ' || line[1] == '\0')) {
     sendRawAction(0xd0, line[1] ? line + 2 : "raw-D0-bcast", BCAST_MAC);
   } else if (line[0] == 'z' && (line[1] == ' ' || line[1] == '\0')) {
-    sendRawAction(0xd0, line[1] ? line + 2 : "raw-D0-uni", WOO_MAC);
+    sendRawAction(0xd0, line[1] ? line + 2 : "raw-D0-uni", MTK_MAC);
   } else if (line[0] == 'y' && (line[1] == ' ' || line[1] == '\0')) {
     sendRawAction(0xe0, line[1] ? line + 2 : "raw-E0-bcast", BCAST_MAC);
   } else if (line[0] == 'b' && (line[1] == ' ' || line[1] == '\0')) {
@@ -250,22 +250,22 @@ static void handleLine(char *line) {
     Serial.printf("BCAST_PEER_RESTORED ch=%u\n", g_channel);
   } else if (line[0] == 'e' && (line[1] == ' ' || line[1] == '\0')) {
     const char *msg = line[1] ? line + 2 : "hello-encrypted";
-    setWooEncrypt(true);
-    esp_err_t err = esp_now_send(WOO_MAC, (const uint8_t *)msg, strlen(msg));
+    setMtkEncrypt(true);
+    esp_err_t err = esp_now_send(MTK_MAC, (const uint8_t *)msg, strlen(msg));
     Serial.printf("ENC_TX_SEND dst=00:0A:F5:90:53:43 len=%u rc=%d text=%s\n",
                   (unsigned)strlen(msg), (int)err, msg);
   } else if (line[0] == 'd' && (line[1] == ' ' || line[1] == '\0')) {
     const char *msg = line[1] ? line + 2 : "hello-plain";
-    setWooEncrypt(false);
-    esp_err_t err = esp_now_send(WOO_MAC, (const uint8_t *)msg, strlen(msg));
+    setMtkEncrypt(false);
+    esp_err_t err = esp_now_send(MTK_MAC, (const uint8_t *)msg, strlen(msg));
     Serial.printf("PLAIN_TX_SEND dst=00:0A:F5:90:53:43 len=%u rc=%d text=%s\n",
                   (unsigned)strlen(msg), (int)err, msg);
   } else if (line[0] == 'i' && (line[1] == ' ' || line[1] == '\0')) {
-    printWooPeer("WOO_PEER_INFO");
+    printMtkPeer("MTK_PEER_INFO");
   } else if (line[0] == 'u' && (line[1] == ' ' || line[1] == '\0')) {
     const char *msg = line[1] ? line + 2 : "hello-unicast";
-    setWooEncrypt(false);
-    esp_err_t err = esp_now_send(WOO_MAC, (const uint8_t *)msg, strlen(msg));
+    setMtkEncrypt(false);
+    esp_err_t err = esp_now_send(MTK_MAC, (const uint8_t *)msg, strlen(msg));
     Serial.printf("ESPNOW_TX_SEND dst=00:0A:F5:90:53:43 len=%u rc=%d text=%s\n",
                   (unsigned)strlen(msg), (int)err, msg);
   } else if (line[0] == 'w' && (line[1] == ' ' || line[1] == '\0')) {
