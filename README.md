@@ -97,7 +97,7 @@ python3 scripts/serial_mon.py COM5
 - `extract_key.py`：从 key table 输出解析 4 个 slot 并校验 slot0
 - `decrypt_wifi_fw.py`：解析/解密 `MTKW` 固件并做重加密 roundtrip 校验（不含 key，key 由参数/环境变量传入）
 
-> 原版 `WIFI_RAM_CODE_6735` 请从香橙派 4G-IoT Android SDK 获取（或使用自己设备备份的原机固件），md5 应为 `f6557145af2103d442ee75d3b359bb3c`。本仓库不包含原版或修改后的固件二进制。
+> 原版 `WIFI_RAM_CODE_6735` 来源仓库：<https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`master` 分支路径 `firmware/WIFI_RAM_CODE_6735`，即 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external/blob/master/firmware/WIFI_RAM_CODE_6735>），也可以使用自己设备备份的原机固件；md5 应为 `f6557145af2103d442ee75d3b359bb3c`。本仓库不包含原版或修改后的固件二进制。
 
 ### 0. 前置条件
 
@@ -244,7 +244,12 @@ dmesg | grep -E 'wmt_dbg_reg_dump:(DUMP |DUMPFAIL)' | sed 's/.*wmt_dbg_reg_dump:
 ### 5. 用原版固件验证 key（逐字节 roundtrip）
 
 ```bash
-# 原版固件来自香橙派 4G-IoT Android SDK（或自己的原机备份）
+# 原版固件来自：
+# https://github.com/orangepi-xunlong/OrangePi4G-iot_external
+#   master 分支 firmware/WIFI_RAM_CODE_6735
+# 下载示例：
+#   curl -L -o WIFI_RAM_CODE_6735 https://github.com/orangepi-xunlong/OrangePi4G-iot_external/raw/master/firmware/WIFI_RAM_CODE_6735
+# 或使用自己设备备份的原机固件；期望 md5：f6557145af2103d442ee75d3b359bb3c
 md5sum WIFI_RAM_CODE_6735
 # 期望 f6557145af2103d442ee75d3b359bb3c
 
@@ -273,7 +278,7 @@ wrote: WIFI_RAM_CODE_6735.plain.bin
 
 - 上述地址/ROM md5 对应本次测试设备的 `WIFI_RAM_CODE_6735` 和 N9 ROM 版本；若 ROM 版本不同，按第 3 步从字符串/`0x11cf0`/`gp` 相对偏移重新定位 key table。
 - N9 key table 不是 AP efuse/PDA key；`/proc/driver/wmt_dbg` 的 `1d` 读取依赖 WMT 已初始化。
-- 本仓库不包含原版/补丁后固件二进制；原版固件从香橙派仓库获取，补丁固件本地生成。
+- 本仓库不包含原版/补丁后固件二进制；原版固件从 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`）获取，补丁固件本地生成。
 
 ## 相关仓库与驱动支持
 
