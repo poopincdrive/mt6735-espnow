@@ -2,15 +2,14 @@
 
 ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625** running mainline Linux (`wlan_gen2` gen2 WiFi driver).
 
-这个仓库包含在 MT6735 设备上发送/调试 ESP-NOW 兼容管理帧（802.11 vendor-specific Action frame，Category 127，OUI `18:fe:34`）的用户态工具、串口抓包脚本和协议整理文档。
+这个仓库包含在 MT6735 设备上发送/调试 ESP-NOW 兼容管理帧（802.11 vendor-specific Action frame，Category 127，OUI `18:fe:34`）的用户态工具、串口抓包脚本和 ESP32-C3 测试例程。
 
-> 本仓库只包含用户态工具和文档，不包含 WiFi 固件、rootfs、NVRAM 或任何密钥/密码。  
+> 本仓库只包含用户态工具、ESP32 测试例程和脚本，不包含 WiFi 固件、rootfs、NVRAM 或任何密钥/密码。  
 > 内核/驱动的 ESP-NOW 通路支持在 [poopincdrive/mt6735-4gdoogle](https://github.com/poopincdrive/mt6735-4gdoogle) 中维护。
 
 ## 当前状态（重要）
 
-- 本仓库 `docs/` 下的 `ESPNOW_*.md` 是 2026-12 早期 MT6735 mainline WiFi bring-up 阶段的调试记录，保留作为问题分析参考。
-- 早期测试中，旧版 bring-up 使用 `NL80211_CMD_FRAME` 发送 vendor action frame 时固件返回 `ucStatus=0x37`，帧未落到空口（见 `docs/ESPNOW_FINAL_STATUS.md`）。
+- 早期测试中，旧版 bring-up 使用 `NL80211_CMD_FRAME` 发送 vendor action frame 时固件返回 `ucStatus=0x37`，帧未落到空口。
 - 之后在 `mt6735-4gdoogle` 的 mainline WiFi 驱动中加入了 ESP-NOW v2 相关支持：
   - `linux/net/wireless/mlme.c`：允许 STA / P2P_CLIENT 在未关联状态下发送 vendor-specific action frame 和受保护的 action frame。
   - `wlan/gen2/nic/nic_rx.c`：把 Action No Ack (`0xE0`) 分发给 `nicRxProcessActionFrame`；支持带 CCMP 头的受保护 action frame 转发。
@@ -27,14 +26,9 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 │   ├── espnow_exact.c   # 按 RPINOW 格式构造 ESP-NOW v2 帧
 │   └── create_if.c      # 通过 nl80211 创建/删除 monitor/AP/P2P 接口
 ├── scripts/             # 串口/ESP32 sniffer 辅助脚本（pyserial）
-├── esp32/               # ESP32-C3 Arduino 测试例程源码（不含二进制固件）
-│   ├── espnow_c3_node/
-│   └── espnow_c3_enc6/
-└── docs/
-    ├── ESP_NOW_PROTOCOL.md
-    ├── ESPNOW_FINAL_STATUS.md
-    ├── ESPNOW_RX_GAP.md
-    └── ESPNOW_TX_STATUS55.md
+└── esp32/               # ESP32-C3 Arduino 测试例程源码（不含二进制固件）
+    ├── espnow_c3_node/
+    └── espnow_c3_enc6/
 ```
 
 ## 编译
