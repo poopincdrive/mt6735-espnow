@@ -1,0 +1,196 @@
+Subject: [PATCH] wlan: mediatek gen2: fix CONNSYS reset/UAF when deleting a running AP
+
+Deleting a running AP interface (iw dev ap0 del without a prior ap stop)
+could race cfg80211 stop_ap with del_virtual_intf -> p2pRemove() ->
+p2pFsmUninit(), exhaust TC4 command resources, stall TX DMA and trigger a
+driver-initiated whole-chip CONNSYS reset. A follow-up race between
+cfg80211_unregister_wdev() (mgmt frame registration purge ->
+GLUE_FLAG_FRAME_FILTER_BIT) and p2pRemove() freeing P2P info caused a
+use-after-free Oops in p2pFuncUpdateMgmtFrameRegister() from tx_thread.
+
+- p2p_fsm.c / p2p_fsm.h: track p2pFsmRunEventStopAP() with an atomic and
+  add p2pFsmWaitApStopped().
+- gl_p2p.c: in p2p_cfg_del_virtual_intf() wait for stop_ap to finish,
+  then unregister, clear GLUE_FLAG_FRAME_FILTER_BIT and remove P2P under
+  a new g_p2pMgmtFrameFilterLock.
+- gl_kal.c: take the same lock in tx_thread and NULL-check adapter/P2P
+  info before p2pFuncUpdateMgmtFrameRegister().
+- p2p_func.c: NULL-check adapter/prP2pFsmInfo in
+  p2pFuncUpdateMgmtFrameRegister().
+
+Verified with 30x direct delete of a running AP: 0 TX DMA timeouts,
+0 whole-chip resets, 0 Oops. Also applied to the test scripts
+(ap stop before del).
+
+---
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p.c
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p.c
+@@ -570,6 +570,15 @@
+ #include "gl_p2p_ioctl.h"
+ 
+ #include "precomp.h"
++
++#include <linux/mutex.h>
++
++/* Serialize the tx_thread GLUE_FLAG_FRAME_FILTER_BIT handler (which reads
++ * prAdapter->rWifiVar.prP2pFsmInfo / prGlueInfo->prP2PInfo) with P2P info
++ * teardown in del_virtual_intf(). cfg80211_unregister_wdev() purges mgmt
++ * frame registrations and schedules that handler; p2pRemove() then frees
++ * P2P info, so an unsynchronized handler can hit a use-after-free. */
++DEFINE_MUTEX(g_p2pMgmtFrameFilterLock);
+ 
+ /*******************************************************************************
+ *                              C O N S T A N T S
+@@ -1230,6 +1239,16 @@
+ 	DBGLOG(P2P, INFO, "del_virtual_intf %s type=%d\n",
+ 	       prDevHandler->name, (int)wdev->iftype);
+ 
++	mutex_lock(&g_p2pMgmtFrameFilterLock);
++
++	/* nl80211_del_interface() calls dev_close() before this callback; that
++	 * triggers cfg80211 stop_ap, which only queues MID_MNY_P2P_STOP_AP. Wait
++	 * for the queued stop_ap handler to finish before p2pRemove() /
++	 * p2pFsmUninit() tears down the P2P FSM, otherwise both teardown paths
++	 * run concurrently and can exhaust TC4 resources / stall TX DMA and
++	 * trigger a whole-chip reset. */
++	p2pFsmWaitApStopped(prGlueInfo->prAdapter);
++
+ 	/* Take ownership through the netdev core for both cfg80211-created and
+ 	 * legacy /dev/wmtWifi-created netdevs. nl80211_post_doit() drops its
+ 	 * reference after this callback and netdev_run_todo() frees the dev. */
+@@ -1238,6 +1257,12 @@
+ 
+ 	if (prDevHandler->reg_state == NETREG_REGISTERED)
+ 		cfg80211_unregister_wdev(wdev);
++
++	/* cfg80211_unregister_wdev() above purges mgmt registrations, which may
++	 * have queued GLUE_FLAG_FRAME_FILTER_BIT for tx_thread. Drop it under the
++	 * lock and keep the lock until P2P info is freed, so an in-flight or
++	 * newly woken tx_thread handler cannot dereference freed P2P info. */
++	clear_bit(GLUE_FLAG_FRAME_FILTER_BIT, &prGlueInfo->ulFlag);
+ 
+ 	prGlueInfo->prAdapter->rP2PNetRegState = ENUM_NET_REG_STATE_UNREGISTERED;
+ 
+@@ -1248,6 +1273,7 @@
+ 	 * stale wdev->netdev pointer. */
+ 	if (prGlueInfo->prAdapter->fgIsP2PRegistered)
+ 		p2pRemove(prGlueInfo);
++	mutex_unlock(&g_p2pMgmtFrameFilterLock);
+ 	g_fgP2pStdIf = FALSE;
+ 
+ 	return 0;
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c
+@@ -705,6 +705,9 @@
+ #endif
+ #if CFG_SUPPORT_AGPS_ASSIST
+ #include <net/netlink.h>
++#include <linux/mutex.h>
++
++extern struct mutex g_p2pMgmtFrameFilterLock;
+ #endif
+ #if CFG_SUPPORT_WAKEUP_REASON_DEBUG
+ #include <mt_sleep.h>
+@@ -2449,8 +2452,14 @@
+ 
+ #if CFG_ENABLE_WIFI_DIRECT_CFG_80211
+ 		if (test_and_clear_bit(GLUE_FLAG_FRAME_FILTER_BIT, &prGlueInfo->ulFlag)) {
+-			p2pFuncUpdateMgmtFrameRegister(prGlueInfo->prAdapter,
+-						       prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter);
++			mutex_lock(&g_p2pMgmtFrameFilterLock);
++			if ((prGlueInfo->prAdapter != NULL) &&
++			    (prGlueInfo->prAdapter->fgIsP2PRegistered == TRUE) &&
++			    (prGlueInfo->prP2PInfo != NULL) &&
++			    (prGlueInfo->prAdapter->rWifiVar.prP2pFsmInfo != NULL))
++				p2pFuncUpdateMgmtFrameRegister(prGlueInfo->prAdapter,
++							       prGlueInfo->prP2PInfo->u4OsMgmtFrameFilter);
++			mutex_unlock(&g_p2pMgmtFrameFilterLock);
+ 		}
+ #endif
+ #endif
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_fsm.c b/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_fsm.c
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_fsm.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_fsm.c
+@@ -849,6 +849,39 @@
+ 
+ #if CFG_ENABLE_WIFI_DIRECT
+ 
++/* Serialize cfg80211 stop_ap (queued as MID_MNY_P2P_STOP_AP and handled by
++ * tx_thread) with del_virtual_intf()/p2pFsmUninit() teardown. Without this,
++ * deleting a running AP lets p2pFsmUninit() call p2pFuncSwitchOPMode() ->
++ * p2pFsmRunEventStopAP() concurrently with the still-queued stop_ap event;
++ * the duplicated stop commands exhaust TC4 resources and can stall TX DMA
++ * until the driver resets the whole CONNSYS chip. */
++static atomic_t g_u4P2pStopApBusy = ATOMIC_INIT(0);
++
++BOOLEAN p2pFsmIsStopAPBusy(VOID)
++{
++	return atomic_read(&g_u4P2pStopApBusy) != 0;
++}
++
++VOID p2pFsmWaitApStopped(IN P_ADAPTER_T prAdapter)
++{
++	P_BSS_INFO_T prP2pBssInfo;
++	int i;
++
++	if (!prAdapter)
++		return;
++
++	prP2pBssInfo = &prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_P2P_INDEX];
++	for (i = 0; i < 200; i++) {
++		if (!p2pFsmIsStopAPBusy() &&
++		    READ_ONCE(prP2pBssInfo->eCurrentOPMode) != OP_MODE_ACCESS_POINT)
++			break;
++		kalMsleep(10);
++	}
++	DBGLOG(P2P, INFO, "wait stop_ap done: i=%d mode=%d busy=%d\n",
++	       i, READ_ONCE(prP2pBssInfo->eCurrentOPMode),
++	       p2pFsmIsStopAPBusy());
++}
++
+ /*******************************************************************************
+ *                              C O N S T A N T S
+ ********************************************************************************
+@@ -1902,6 +1935,7 @@
+ {
+ 	P_BSS_INFO_T prP2pBssInfo = (P_BSS_INFO_T) NULL;
+ 
++	atomic_inc(&g_u4P2pStopApBusy);
+ 	do {
+ 		ASSERT_BREAK((prAdapter != NULL));
+ 
+@@ -1957,6 +1991,7 @@
+ 
+ 	if (prMsgHdr)
+ 		cnmMemFree(prAdapter, prMsgHdr);
++	atomic_dec(&g_u4P2pStopApBusy);
+ 
+ }				/* p2pFsmRunEventStopAP */
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/include/mgmt/p2p_fsm.h b/drivers/misc/mediatek/connectivity/wlan/gen2/include/mgmt/p2p_fsm.h
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/include/mgmt/p2p_fsm.h
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/include/mgmt/p2p_fsm.h
+@@ -829,6 +829,8 @@
+ 
+ VOID p2pFsmRunEventStopAP(IN P_ADAPTER_T prAdapter, IN P_MSG_HDR_T prMsgHdr);
+ 
++BOOLEAN p2pFsmIsStopAPBusy(VOID);
++VOID p2pFsmWaitApStopped(IN P_ADAPTER_T prAdapter);
+ 
+ VOID p2pFsmRunEventChannelRequest(IN P_ADAPTER_T prAdapter, IN P_MSG_HDR_T prMsgHdr);
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_func.c b/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_func.c
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_func.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/mgmt/p2p_func.c
+@@ -2256,6 +2256,9 @@
+ 
+ VOID p2pFuncUpdateMgmtFrameRegister(IN P_ADAPTER_T prAdapter, IN UINT_32 u4OsFilter)
+ {
++	if ((prAdapter == NULL) || (prAdapter->rWifiVar.prP2pFsmInfo == NULL))
++		return;
++
+ 	do {
+ 
+ 		prAdapter->rWifiVar.prP2pFsmInfo->u4P2pPacketFilter = u4OsFilter;

@@ -16,7 +16,7 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
   - `wlan/gen2/nic/nic_rx.c`：把 Action No Ack (`0xE0`) 分发给 `nicRxProcessActionFrame`；支持带 CCMP 头的受保护 action frame 转发。
   - `wlan/gen2/os/linux/gl_init.c`、`gl_p2p.c`：`mgmt_stypes` 增加 Action + Action No Ack 接收位。
   - `wlan/gen2/os/linux/gl_cfg80211.c`、`gl_p2p_cfg80211.c`：`update_mgmt_frame_registrations` 把 Action / Action No Ack 映射到固件的 `PARAM_PACKET_FILTER_ACTION_FRAME`。
-- 驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；但原版 MT6630 主固件仍有 Action category/PN0 过滤，`ESP32 → MT6735 设备` 加密单播不可靠，完整双向加密 ESP-NOW 需要配套固件/ROM patch。本仓库提供固件解密 key 提取与固件加解密验证工具（见下文），固件补丁流程需配合自己的原版固件本地生成。
+- 驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；但原版 MT6630 主固件仍有 Action category/PN0 过滤，`ESP32 → MT6735 设备` 加密单播不可靠，完整双向加密 ESP-NOW 需要配套固件 Protected Action bypass hook。最低限度补丁清单见 [firmware-key/ESPNOW_MIN_PATCHES.md](firmware-key/ESPNOW_MIN_PATCHES.md)；当前 `qosfix17` release 固件已集成该 hook，但完整双向加密仍需按文档做最终 30/30 回归。
 
 ## 目录结构
 
@@ -25,9 +25,11 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 ├── src/
 │   ├── espnow_tx.c      # 原始 nl80211 mgmt_tx 注入工具（无 libnl 依赖）
 │   ├── espnow_exact.c   # 按 RPINOW 格式构造 ESP-NOW v2 帧
+│   ├── espnow_sec.c     # 完整 ESP-NOW CCMP/v1/v2/防重放用户态工具
 │   └── create_if.c      # 通过 nl80211 创建/删除 monitor/AP/P2P 接口
-├── scripts/             # 串口/ESP32 sniffer 辅助脚本（pyserial）
-├── firmware-key/        # N9 ROM key 提取/明文固件 dump 脚本 + 原版固件能力分析
+├── patches/kernel/      # 0001~0004 ESP-NOW/环境驱动补丁
+├── scripts/             # 串口/ESP32 sniffer 辅助脚本（pyserial）+ build_espnow_sec.sh
+├── firmware-key/        # key 提取/明文固件 dump 脚本、原版能力分析、ESP-NOW 最低补丁、固件改造清单
 ├── esp32/               # ESP32-C3 Arduino 测试例程源码（不含二进制固件）
 │   ├── espnow_c3_node/
 │   └── espnow_c3_enc6/
@@ -371,6 +373,35 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 - 原版固件的并发限制：AIS+P2P 双 AP 默认 beacon 都走 queue 7 会冲突；同 AP 双 STA 只按 TA/MAC 查找 STA_REC/key；BSS2/nettype 2 有 BOW +6 字节 header、NULL STA_REC assert、无周期 beacon 等问题。这些都需要固件补丁，不能视为原版已有能力。
 - ESP-NOW：原版固件 + 驱动补丁可做明文双向和 MT6735 设备→ESP32 加密；ESP32→MT6735 设备加密帧被固件 category/PN0 过滤（实测 9/30），完整双向加密仍需固件/ROM 补丁。
 - 实测边界：原版固件 + clean6 驱动本次确认了基本 AIS STA 关联/ping；三 BSS、BSS2 AP、同 AP 双 STA 等结果来自带 qosfix 补丁的固件。
+
+## 完整 ESP-NOW 的最低限度补丁
+
+详见：[firmware-key/ESPNOW_MIN_PATCHES.md](firmware-key/ESPNOW_MIN_PATCHES.md)。
+
+最低补丁集合：
+
+- `patches/kernel/0001-...patch`：`net/wireless/mlme.c` 允许未连接发送 vendor/protected Action（需要重编 `cfg80211.ko`）
+- `patches/kernel/0002-...patch`：`wlan_gen2` RX 支持 Action No Ack `0xE0`，并对 Protected Action 跳过明文 category 解析、转交 cfg80211
+- `patches/kernel/0003-...patch`：未连接 STA 的 ROC 信道处理（`-EBUSY` 防重入、清空请求、使用 ROC 事件信道）
+- 固件 Protected Action bypass hook：handler 放 `0xf004de80`，跳转 `0xf004de7c`→`0xf004df66`，Action 表指针 `0xf00670cc` `0xf002faac`→`0xf004de80`（已包含在 qosfix17 release 固件中；旧的 `espnow_fix_aes.bin` 位置不安全，勿用于 WPA2）
+- 用户态：`src/espnow_sec.c`（CCMP/PMK+LMK/v1/v2/64 位防重放窗口）；`scripts/build_espnow_sec.sh`
+- ESP32：`esp32/espnow_c3_enc6/`，`AirM2M_CORE_ESP32C3`，Arduino-ESP32 core 3.3.2
+- `0004-...patch` 是可选的 AP 删除稳定性补丁，不直接属于 ESP-NOW 协议
+
+当前 `mt6735-4gdoogle` 驱动树 commit `f6e71854c6f667b9fca3b6ec095dade9c809b7a3` 已包含 0001~0004 与 clean6，不需要重复打补丁。注意：qosfix17 的固件 hook 已集成，但 `ESP32 → MT6735` 加密单播的 30/30 长测回归尚未完成，验证步骤见文档第 5 节。
+
+## 目前对 WiFi 固件的改造
+
+详见：[firmware-key/FIRMWARE_MODIFICATIONS.md](firmware-key/FIRMWARE_MODIFICATIONS.md)。
+
+当前固件 `WIFI_RAM_CODE_6735_dualap_bss2init_qosfix17.bin`（md5 `3e8f9cbb5910ccd5fc35a4945dbf5207`）相对原版 stock 的主要改造：
+
+- BSS2/nettype2 从 legacy BOW 槽位改造成普通第三 AP：独立 BSS/own-MAC slot 2、beacon desc/frame buffer、公共 `set_bss_info`/WPA2/group key 路径、去掉 BOW +6 字节 header、修正 NULL STA_REC 广播路径
+- 每 BSS 独立模板/构造器基址（`nettype << 8`）与 beacon queue 重映射：AIS→Q4、P2P→Q12、BSS2→Q5
+- 关闭误伤 P2P 的 CNM GO absence 调度；补齐 BSS2 group key 删除/abort 清理
+- 同 AP 双 STA：`lookup_rx`（`f0058060`，按 RA/own-MAC + nettype 查 STA_REC）和 `lookup_key`（`f0058200`，按 nettype+peer MAC 查 STA_REC）
+- 集成 ESP-NOW Protected Action bypass hook（`f004de80` / `f00670cc`）
+- **未改**：ROM patch、NVRAM/RF 校准、下载密钥/加密协议；P2P STA 30 秒 timeout 由 clean6 驱动侧修复
 
 ## 相关仓库与驱动支持
 

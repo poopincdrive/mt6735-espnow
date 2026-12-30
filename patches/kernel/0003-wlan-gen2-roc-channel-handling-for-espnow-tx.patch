@@ -1,0 +1,107 @@
+Subject: [PATCH] wlan: mediatek gen2: fix ROC channel handling for unconnected ESP-NOW TX
+
+Sending ESP-NOW frames from an unconnected wlan0 uses cfg80211
+remain-on-channel. Fixes needed for that path:
+
+- gl_cfg80211.c: reject a second ROC while one is pending/active
+  (-EBUSY) instead of queueing an unbounded list; zero the ROC request
+  and set CHNL_EXT_SCN before queueing.
+- gl_p2p_cfg80211.c: zero the P2P ROC request message.
+- gl_kal.c: use the ROC event channel instead of looking up the AIS
+  channel, and guard against an unknown channel before calling
+  cfg80211_ready_on_channel()/cfg80211_remain_on_channel_expired().
+
+(Includes the earlier gl_cfg80211_rocguard / gl_kal_rocchanfix fixes.)
+
+---
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_p2p_cfg80211.c
+@@ -954,6 +954,7 @@
+ 
+ 		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_remain_on_channel\n");
+ 
++		kalMemZero(prMsgChnlReq, sizeof(MSG_P2P_CHNL_REQUEST_T));
+ 		prMsgChnlReq->rMsgHdr.eMsgId = MID_MNY_P2P_CHNL_REQ;
+ 		prMsgChnlReq->u8Cookie = *cookie;
+ 		prMsgChnlReq->u4Duration = duration;
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_cfg80211.c
+@@ -1475,6 +1475,7 @@
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_MSG_REMAIN_ON_CHANNEL_T prMsgChnlReq = (P_MSG_REMAIN_ON_CHANNEL_T) NULL;
++	P_AIS_FSM_INFO_T prAisFsmInfo = (P_AIS_FSM_INFO_T) NULL;
+ 
+ 	do {
+ 		if ((wiphy == NULL) || (wdev == NULL) || (chan == NULL) || (cookie == NULL))
+@@ -1487,6 +1488,22 @@
+ 		DBGLOG(REQ, TRACE, "--> %s()\n", __func__);
+ #endif
+ 
++		if (prGlueInfo->prAdapter != NULL) {
++			prAisFsmInfo = &prGlueInfo->prAdapter->rWifiVar.rAisFsmInfo;
++			/* Reject a new ROC while one is already pending/active.
++			 * Otherwise aisFsmRunEventRemainOnChannel() queues an
++			 * unbounded list of pending requests and the driver keeps
++			 * doing 5-second ROCs long after userspace stopped asking.
++			 */
++			if (prAisFsmInfo->eCurrentState == AIS_STATE_REQ_REMAIN_ON_CHANNEL ||
++			    prAisFsmInfo->eCurrentState == AIS_STATE_REMAIN_ON_CHANNEL) {
++				DBGLOG(REQ, WARN, "ROC already active (state=%d), reject -EBUSY\n",
++				       prAisFsmInfo->eCurrentState);
++				i4Rslt = -EBUSY;
++				break;
++			}
++		}
++
+ 		/* 7.3 cfg80211 owns the cookie; keep caller-provided value */
+ 
+ 		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_REMAIN_ON_CHANNEL_T));
+@@ -1497,9 +1514,11 @@
+ 			break;
+ 		}
+ 
++		kalMemZero(prMsgChnlReq, sizeof(MSG_REMAIN_ON_CHANNEL_T));
+ 		prMsgChnlReq->rMsgHdr.eMsgId = MID_MNY_AIS_REMAIN_ON_CHANNEL;
+ 		prMsgChnlReq->u8Cookie = *cookie;
+ 		prMsgChnlReq->u4DurationMs = duration;
++		prMsgChnlReq->eSco = CHNL_EXT_SCN;
+ 
+ 		prMsgChnlReq->ucChannelNum = nicFreq2ChannelNum(chan->center_freq * 1000);
+ 
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c
+--- a/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen2/os/linux/gl_kal.c
+@@ -3494,7 +3494,7 @@
+ 	struct ieee80211_channel *prChannel = NULL;
+ 	enum nl80211_channel_type rChannelType;
+ 
+-	ucChannelNum = wlanGetChannelNumberByNetwork(prGlueInfo->prAdapter, NETWORK_TYPE_AIS_INDEX);
++	/* ucChannelNum = wlanGetChannelNumberByNetwork(prGlueInfo->prAdapter, NETWORK_TYPE_AIS_INDEX); */
+ 
+ 	if (prGlueInfo->fgIsRegistered == TRUE) {
+ 		if (ucChannelNum <= 14) {
+@@ -3526,6 +3526,10 @@
+ 			break;
+ 		}
+ 
++		if (prChannel == NULL) {
++			DBGLOG(REQ, WARN, "ROC ready: channel %u not found\n", ucChannelNum);
++			return;
++		}
+ 		cfg80211_ready_on_channel(prGlueInfo->prDevHandler->ieee80211_ptr, u8Cookie, prChannel, u4DurationMs,
+ 					  GFP_KERNEL);
+ 	}
+@@ -3580,6 +3584,10 @@
+ 			break;
+ 		}
+ 
++		if (prChannel == NULL) {
++			DBGLOG(REQ, WARN, "ROC expired: channel %u not found\n", ucChannelNum);
++			return;
++		}
+ 		cfg80211_remain_on_channel_expired(prGlueInfo->prDevHandler->ieee80211_ptr, u8Cookie, prChannel,
+ 						   GFP_KERNEL);
+ 	}

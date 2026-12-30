@@ -1,0 +1,38 @@
+Subject: [PATCH] wifi: cfg80211: allow vendor and protected action frames while unconnected
+
+cfg80211_mlme_mgmt_tx() rejected management TX on an unconnected
+STATION/P2P_CLIENT unless the frame was a clear vendor-specific Action
+(category 0x7f). ESP-NOW is connectionless, and ESP-NOW CCMP frames are
+Protected Action frames whose byte at offset 24 is the CCMP header PN0,
+not a category, so they also failed with -ENOTCONN.
+
+Allow vendor-specific Action frames and any Protected Action frame while
+unconnected. NL80211_CMD_FRAME still requires CAP_NET_ADMIN.
+
+(cherry-picked content of commit 6095f2294 for net/wireless/mlme.c; the
+same upstream commit also toggled two unrelated CFG80211_REQUIRE_SIGNED_REGDB
+Kconfig defaults, kept separately in notes/.)
+
+---
+diff --git a/net/wireless/mlme.c b/net/wireless/mlme.c
+index a0d1cde26..272ee9a30 100644
+--- a/net/wireless/mlme.c
++++ b/net/wireless/mlme.c
+@@ -939,6 +939,17 @@ int cfg80211_mlme_mgmt_tx(struct cfg80211_registered_device *rdev,
+ 			break;
+ 		case NL80211_IFTYPE_STATION:
+ 		case NL80211_IFTYPE_P2P_CLIENT:
++			/* Allow vendor-specific action frames (ESP-NOW) while
++			 * not connected: they are connectionless by design.
++			 * Protected (CCMP) action frames carry the CCMP header
++			 * at offset 24 instead of a clear category; allow any
++			 * protected action frame while unconnected too (the
++			 * netlink command still requires CAP_NET_ADMIN). */
++			if (mgmt->u.action.category == WLAN_CATEGORY_VENDOR_SPECIFIC)
++				break;
++			if (!wdev->connected &&
++			    ieee80211_has_protected(mgmt->frame_control))
++				break;
+ 			if (!wdev->connected) {
+ 				err = -ENOTCONN;
+ 				break;

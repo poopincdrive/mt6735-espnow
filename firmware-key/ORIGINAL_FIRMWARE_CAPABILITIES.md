@@ -163,7 +163,7 @@ nettype 2 在原版固件中有多处 BOW 专用假设：
 | ESP32 → MT6735 设备 CCMP 加密单播 | 不可靠（实测 9/30） | 原版固件把 Protected Action 帧偏移 24 的 CCMP PN0 当成 Action category 做白名单过滤；PN0 不在白名单（实测含 1,2,4,5,6,7,8,10,17,127）即丢弃 |
 | 完整双向加密 ESP-NOW | 需要额外固件/ROM 补丁 | 需要绕过或修正固件的 category/PN0 过滤位置；原版固件不能稳定做到 |
 
-因此：**原版固件 + 驱动补丁可以完成明文 ESP-NOW 和 MT6735 设备→ESP32 加密，但不能完成可靠的 ESP32→MT6735 设备加密 ESP-NOW**。
+因此：**原版固件 + 驱动补丁可以完成明文 ESP-NOW 和 MT6735 设备→ESP32 加密，但不能完成可靠的 ESP32→MT6735 设备加密 ESP-NOW**。最低限度完整 ESP-NOW 补丁清单见 [ESPNOW_MIN_PATCHES.md](ESPNOW_MIN_PATCHES.md)，当前固件改造见 [FIRMWARE_MODIFICATIONS.md](FIRMWARE_MODIFICATIONS.md)。
 
 ## 7. 原版固件能力矩阵（含实测边界）
 
