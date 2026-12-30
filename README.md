@@ -27,7 +27,7 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 │   ├── espnow_exact.c   # 按 RPINOW 格式构造 ESP-NOW v2 帧
 │   └── create_if.c      # 通过 nl80211 创建/删除 monitor/AP/P2P 接口
 ├── scripts/             # 串口/ESP32 sniffer 辅助脚本（pyserial）
-├── firmware-key/        # 从设备 N9 ROM/运行时表提取 WiFi 固件解密 key 的脚本
+├── firmware-key/        # N9 ROM key 提取/明文固件 dump 脚本 + 原版固件能力分析
 ├── esp32/               # ESP32-C3 Arduino 测试例程源码（不含二进制固件）
 │   ├── espnow_c3_node/
 │   └── espnow_c3_enc6/
@@ -353,6 +353,19 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 - 上述地址/ROM md5 对应本次测试设备的 `WIFI_RAM_CODE_6735` 和 N9 ROM 版本；若 ROM 版本不同，按第 3 步从字符串/`0x11cf0`/`gp` 相对偏移重新定位 key table。
 - N9 key table 不是 AP efuse/PDA key；`/proc/driver/wmt_dbg` 的 `1d` 读取依赖 WMT 已初始化。
 - 本仓库不包含原版/补丁后固件二进制；原版固件从 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`）获取，补丁固件本地生成。
+
+## 原版 WiFi 固件能力分析
+
+详见独立文档：[firmware-key/ORIGINAL_FIRMWARE_CAPABILITIES.md](firmware-key/ORIGINAL_FIRMWARE_CAPABILITIES.md)。
+
+摘要：
+
+- 原版 `WIFI_RAM_CODE_6735`（md5 `f6557145af2103d442ee75d3b359bb3c`，build 2016-06-03）是 MT6735/MT6625L 的 Wi-Fi 4（802.11n）单射频固件，原生面向 **AIS (nettype 0) + P2P (nettype 1)** 两个普通 BSS；nettype 2 原本是 legacy BOW，不是通用第三 AP。
+- 固件内包含 WPA/WPA2 RSN、WMM/QoS、AMPDU/Block Ack、扫描/PNO/GSCAN、省电/UAPSD/WOW/ARP offload、P2P、BOW、TDLS、RRM、LTE/BT 共存等代码路径；未发现 WPA3/SAE/802.11ac 等实现证据。TDLS/RRM/GSCAN 等在当前 mainline 移植中未验证。
+- 资源上限：20 个 STA_REC/AID（多 BSS 共享）、2 个硬件 BSSID match slot（own-MAC 3 slot）、单射频同信道约束。
+- 原版固件的并发限制：AIS+P2P 双 AP 默认 beacon 都走 queue 7 会冲突；同 AP 双 STA 只按 TA/MAC 查找 STA_REC/key；BSS2/nettype 2 有 BOW +6 字节 header、NULL STA_REC assert、无周期 beacon 等问题。这些都需要固件补丁，不能视为原版已有能力。
+- ESP-NOW：原版固件 + 驱动补丁可做明文双向和 WOO→ESP32 加密；ESP32→WOO 加密帧被固件 category/PN0 过滤（实测 9/30），完整双向加密仍需固件/ROM 补丁。
+- 实测边界：原版固件 + clean6 驱动本次确认了基本 AIS STA 关联/ping；三 BSS、BSS2 AP、同 AP 双 STA 等结果来自带 qosfix 补丁的固件。
 
 ## 相关仓库与驱动支持
 
