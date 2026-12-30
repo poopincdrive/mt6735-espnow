@@ -30,7 +30,7 @@ esp32/
   - PartitionScheme：`default`（Default 4MB with spiffs，1.2MB APP / 1.5MB SPIFFS，最大 app 1,310,720 B）
   - bootloader 地址：`0x0`
   - CPU：160MHz
-- 串口：测试主机当时枚举为 `COM135`，115200；不同主机/线缆按实际端口修改
+- USB串口：测试主机当时枚举为 `COM135`，115200；不同主机/线缆按实际端口修改
 - 代码本身没有 GPIO/外设依赖，只用 `Serial` + WiFi/ESP-NOW，**板型差异主要在 Arduino 板型选择/编译/烧录配置，不在例程代码逻辑**
 - Arduino-ESP32 core（历史测试记录）：
   - `espnow_c3_enc6`：`3.3.2-cn`（ESP-IDF 5.5）
