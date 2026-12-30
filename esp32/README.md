@@ -16,13 +16,23 @@ esp32/
     └── espnow_c3_enc5.ino
 ```
 
-## 编译环境
+## 编译环境 / 测试硬件（实测配置）
 
-- 开发板：ESP32-C3（4MB Flash，USB CDC On Boot）
-- 当前 `espnow_c3_enc6`：
-  - Arduino-ESP32 core `3.3.2-cn`（ESP-IDF 5.5）
-  - FQBN：`esp32:esp32:esp32c3:CDCOnBoot=cdc`
-- `archive/` 中的早期版本使用过 core `2.0.10` / `3.x`，具体按版本适配情况选择；核心差异是 ESP-IDF 5.x 的 ESP-NOW 回调签名和 v2 长包支持。
+> 注意：测试用的是**合宙 ESP32-C3 核心板（LuatOS ESP32-C3 核心板）**，不是通用的 ESP32-C3 DevKit 开发板；下面记录的是该板实测使用的配置。仓库不包含合宙板定制 `boards.txt`/`variants/` 或 bootloader 二进制。
+
+- 开发板：合宙 ESP32-C3 核心板（4MB Flash）
+- 串口：板载原生 **USB-Serial/JTAG**（Windows 测试主机枚举为 `COM135`，115200），不是 CH340/CP2102 等外置 USB-UART
+- 使用板型与实际 FQBN：`esp32:esp32:esp32c3:CDCOnBoot=cdc`
+  - 即 Arduino-ESP32 官方 `ESP32C3 Dev Module` 板型 + `USB CDC On Boot = Enabled`
+  - 代码本身没有 GPIO/外设依赖，只有 `Serial` + WiFi/ESP-NOW，因此能够在该合宙板上运行
+- Arduino-ESP32 core：
+  - `espnow_c3_enc6`：`3.3.2-cn`（ESP-IDF 5.5）
+  - 早期 `espnow_c3_node` / `enc4`：`2.0.10-cn`（ESP-IDF 4.4）
+  - `archive/` 中 `enc5` 起适配 core 3.x 回调签名
+- Flash 参数（实测）：4MB、`dio`、80MHz，app 偏移 `0x10000`
+- 实测固定信道：`3`（2422 MHz）（可通过串口命令 `c <ch>` 或修改 peer channel 调整）
+
+如果换成其他 ESP32-C3 开发板或非合宙 USB-UART 板，请按实际板型修改 `CDCOnBoot`、Flash Size/Mode、分区和 bootloader；不能直接照搬合宙板的烧录参数。
 
 ## 主要串口命令
 
@@ -49,9 +59,9 @@ esp32/
 
 > 说明：`espnow_c3_enc6.ino` 中硬编码的 `pmk...` / `lmk...` 仅为测试向量，不是生产密钥；实际使用请替换为自己的密钥。
 
-## 烧录注意事项
+## 烧录注意事项（合宙 ESP32-C3 核心板实测）
 
-- 某些 arduino-cli 新生成的 ESP32-C3 bootloader 会进入启动复位循环；项目测试时使用已验证的旧 bootloader 与 4MB 分区表（本仓库未包含二进制）。
+- 该合宙测试板上，arduino-cli 新生成的 ESP32-C3 bootloader 会出现 ROM/bootloader 复位循环；实测必须继续使用旧的 bootloader + 旧 4MB 分区表 + `boot_app0.bin`，再 app-only 写入 `0x10000`（本仓库未包含这些二进制，仅记录参数；请从你本机 Arduino core 包/旧构建中获取）。
 - 通用 app-only 烧录流程（串口按实际修改）：
 
 ```bash
