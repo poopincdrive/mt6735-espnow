@@ -4,7 +4,8 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 
 这个仓库包含在 MT6735 设备上发送/调试 ESP-NOW 兼容管理帧（802.11 vendor-specific Action frame，Category 127，OUI `18:fe:34`）的用户态工具、串口抓包脚本和 ESP32-C3 测试例程。
 
-> 本仓库只包含用户态工具、ESP32 测试例程和脚本，不包含 WiFi 固件、rootfs、NVRAM 或任何密钥/密码。  
+> 本仓库只包含用户态工具、ESP32 测试例程、脚本及固件密钥提取说明，不包含 WiFi 固件二进制、rootfs、NVRAM 或密码/token。  
+> 固件解密 key 的完整提取/验证流程见下文“从设备 N9 ROM 获取 WiFi 固件解密 key”。  
 > 内核/驱动的 ESP-NOW 通路支持在 [poopincdrive/mt6735-4gdoogle](https://github.com/poopincdrive/mt6735-4gdoogle) 中维护。
 
 ## 当前状态（重要）
@@ -15,7 +16,7 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
   - `wlan/gen2/nic/nic_rx.c`：把 Action No Ack (`0xE0`) 分发给 `nicRxProcessActionFrame`；支持带 CCMP 头的受保护 action frame 转发。
   - `wlan/gen2/os/linux/gl_init.c`、`gl_p2p.c`：`mgmt_stypes` 增加 Action + Action No Ack 接收位。
   - `wlan/gen2/os/linux/gl_cfg80211.c`、`gl_p2p_cfg80211.c`：`update_mgmt_frame_registrations` 把 Action / Action No Ack 映射到固件的 `PARAM_PACKET_FILTER_ACTION_FRAME`。
-- 因此驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；在此 mainline bring-up 之后，端到端 ESP-NOW 收发（尤其 `mgmt_tx` 与固件返回状态）需要根据实际固件版本重新实测确认。
+- 驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；但原版 MT6630 主固件仍有 Action category/PN0 过滤，`ESP32 → WOO` 加密单播不可靠，完整双向加密 ESP-NOW 需要配套固件/ROM patch。本仓库提供固件解密 key 提取与固件加解密验证工具（见下文），固件补丁流程需配合自己的原版固件本地生成。
 
 ## 目录结构
 
@@ -26,9 +27,10 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 │   ├── espnow_exact.c   # 按 RPINOW 格式构造 ESP-NOW v2 帧
 │   └── create_if.c      # 通过 nl80211 创建/删除 monitor/AP/P2P 接口
 ├── scripts/             # 串口/ESP32 sniffer 辅助脚本（pyserial）
-└── esp32/               # ESP32-C3 Arduino 测试例程源码（不含二进制固件）
-    ├── espnow_c3_node/
-    └── espnow_c3_enc6/
+├── firmware-key/        # 从设备 N9 ROM/运行时表提取 WiFi 固件解密 key 的脚本
+├── esp32/               # ESP32-C3 Arduino 测试例程源码（不含二进制固件）
+│   ├── espnow_c3_node/
+│   └── espnow_c3_enc6/
 ```
 
 ## 编译
@@ -82,6 +84,196 @@ aarch64-linux-gnu-gcc -static -I<kernel>/include/uapi src/create_if.c -o create_
 ```bash
 python3 scripts/serial_mon.py COM5
 ```
+
+## 从设备 N9 ROM 获取 WiFi 固件解密 key（完整复现流程）
+
+本节记录如何从 MT6735 设备自身的 N9/CONNSYS ROM/运行时表提取 `WIFI_RAM_CODE_6735` 的 AES 解密 key，并用原版固件做逐字节加解密往返验证。该 key 是 N9 运行时 key 表中的静态 slot key，不是 AP efuse/PDA key，也不是从固件文件爆破出来的。
+
+配套脚本在 `firmware-key/`：
+
+- `dump_n9_rom_device.sh`：设备端经 `/proc/driver/wmt_dbg` dump N9 ROM `0x00000..0x5ffff`
+- `reconstruct_n9_rom.py`：把 dmesg dump 日志还原为 `n9_rom_full_0_60000.bin`
+- `read_key_table_device.sh`：设备端读取 N9 key table 4 个 slot
+- `extract_key.py`：从 key table 输出解析 4 个 slot 并校验 slot0
+- `decrypt_wifi_fw.py`：解析/解密 `MTKW` 固件并做重加密 roundtrip 校验（不含 key，key 由参数/环境变量传入）
+
+> 原版 `WIFI_RAM_CODE_6735` 请从香橙派 4G-IoT Android SDK 获取（或使用自己设备备份的原机固件），md5 应为 `f6557145af2103d442ee75d3b359bb3c`。本仓库不包含原版或修改后的固件二进制。
+
+### 0. 前置条件
+
+- 设备运行 mainline Linux，WMT 驱动已加载，`/proc/driver/wmt_dbg` 存在（加载 `mtk_stp_wmt` / `btif` / `wmt_chrdev_wifi` 等 WMT/BT/WiFi bring-up 模块后；不同系统按实际模块名加载）
+- root 权限（要写 `/proc/driver/wmt_dbg` 和执行 `dmesg -c`）
+- 主机 Python 3 + `pycryptodome`（`pip install pycryptodome`，`extract_key.py`/`decrypt_wifi_fw.py` 使用 `Crypto.Cipher.AES`）
+- `wmt_dbg` 写命令格式：`1d <hex-address> <hex-word-count>`（驱动内命令 0x1d = `wmt_dbg_reg_dump`，经 `wmt_lib_reg_rw` 读 32-bit word；单次 count 最大 `0x100` 个 word = `0x400` bytes；结果打印到 dmesg 的 `wmt_dbg_reg_dump:DUMP <addr>=<value>`）
+
+先确认可读：
+
+```bash
+ssh root@<device> 'ls -l /proc/driver/wmt_dbg; dmesg -c >/dev/null 2>&1; printf "1d 00000000 1\n" > /proc/driver/wmt_dbg; sleep 0.2; dmesg | grep wmt_dbg_reg_dump | tail -3'
+# 正常应看到 DUMP 00000000=<8hex> / DUMPDONE ...
+# 若 DUMPFAIL: WMT/STP 尚未初始化，先完成 WMT/WiFi bring-up 再重试
+```
+
+### 1. dump N9 ROM `0x00000..0x5ffff`（384KB）
+
+在主机执行（`<device>` 换成设备 IP）：
+
+```bash
+ssh root@<device> 'sh -s' < firmware-key/dump_n9_rom_device.sh > n9_dump_0_60000.log
+wc -l n9_dump_0_60000.log
+# 应为 98304 行 addr=value + 最后 1 行 "=== DONE ==="
+```
+
+脚本按 `0x400` bytes 分 384 块循环，每块：
+
+```sh
+dmesg -c >/dev/null 2>&1
+printf "1d %05x 100\n" "$base" > /proc/driver/wmt_dbg   # 0x100 words = 0x400 bytes
+sleep 0.1
+dmesg | awk '/wmt_dbg_reg_dump:DUMP /{sub(/.*wmt_dbg_reg_dump:DUMP /,""); print}'
+```
+
+### 2. 还原 ROM 镜像
+
+```bash
+python3 firmware-key/reconstruct_n9_rom.py n9_dump_0_60000.log n9_rom_full_0_60000.bin
+```
+
+期望输出：
+
+```text
+words seen: 98304 expected: 98304 missing: 0
+wrote: n9_rom_full_0_60000.bin size: 393216 md5: 2e38d37f3b07bdc8baf6c31e193a70ba
+ROM md5 matches tested N9 ROM dump
+```
+
+`2e38d37f3b07bdc8baf6c31e193a70ba` 是本次实测设备/ROM 版本的 md5（运行时 dump 含 ROM patch；若设备 ROM 版本不同，md5 可能不同，后续按第 3 步重新定位地址）。
+
+### 3. 反汇编 ROM，定位密钥表和算法
+
+工具链：NDS32 `nds32le-elf-objdump`（本环境路径 `/home/dingle/tools/nds32/nds32le-elf-mculib-v3/nds32le-elf-mculib-v3/bin/`）。
+
+```bash
+nds32le-elf-objdump -D -b binary -m n1h -EL n9_rom_full_0_60000.bin > n9_rom_full.disasm.txt
+```
+
+定位要点（本次 ROM 实测地址）：
+
+1. ROM 初始化在 `0x26a/0x26e` 设置 `gp`：
+
+   ```asm
+   26a: sethi $gp,#0x2097
+   26e: ori   $gp,$gp,#0x3d4     ; gp = 0x020973d4
+   ```
+
+2. 源文件字符串 `wifi/ROM/wifi_authen_6582.c` 在 ROM 文件偏移 `0x12a8b`：
+
+   ```bash
+   strings -t x n9_rom_full_0_60000.bin | grep wifi_authen_6582
+   # 12a8b +wifi/ROM/wifi_authen_6582.c
+   ```
+
+3. 反汇编中函数 `0x11cf0` 引用了该字符串 `0x12a8c`（`0x11d02`/`0x11d16: movi $r2,#0x12a8c`），且下载处理器 `0xc936` 在 `0xc990: jal 0x11cf0` 调用它；`0x11cf0` 内访问密钥表：
+
+   ```asm
+   11d36: slli333 $r6,$r6,#0x4          ; slot * 16
+   11d3a: addi.gp $r1,#-28048           ; r1 = gp - 0x6d90 = 0x02090644
+   11d42: add333  $r6,$r6,$r1           ; key ptr = 0x02090644 + slot*16
+   ```
+
+4. 因此 4 个 16-byte slot 位于 N9 地址 `0x02090644..0x02090683`（小端）。实测值：
+
+| slot | 地址 | 4 个小端 32-bit word | key (hex) |
+|---|---|---|---|
+| 0 | `0x02090644` | `20667a03 f40d5464 954f5466 e2a25b28` | `037a662064540df466544f95285ba2e2` |
+| 1 | `0x02090654` | `23473366 0d663ce0 4def6615 822c28f5` | `66334723e03c660d1566ef4df5282c82` |
+| 2 | `0x02090664` | `1dec1e2f 0f3b0cbd b166767e 22282823` | `2f1eec1dbd0c3b0f7e7666b123282822` |
+| 3 | `0x02090674` | `96722f67 2ea358fa 66a15351 28e0f92d` | `672f7296fa58a32e5153a1662df9e028` |
+
+5. 正常驱动下载时 `u4DataMode = BIT31 (DOWNLOAD_BUF_ACK_OPTION) | BIT0 (DOWNLOAD_BUF_ENCRYPTION_MODE)`，`slot = (u4DataMode & 6) >> 1 = 0`，所以 `WIFI_RAM_CODE_6735` 使用 **slot 0**：`037a662064540df466544f95285ba2e2`。
+
+6. 解密引擎/公式：`0x11cf0` 把 slot key 写入 WIFISYS 硬件块 `0x60150000`（`+0x70` 控制、`+0x80..0x8c` key、`+0x90..0x9c` 输入块、`+0xa0..0xac` 输出块）。硬件“解密”步等价于 AES-128-ECB **加密**，固件文件加密公式为：
+
+   ```text
+   P_i = AES_128_ECB_Encrypt(K, C_i XOR P_{i-1})
+   C_i = AES_128_ECB_Decrypt(K, P_i) XOR P_{i-1}
+   P_{-1} = 00*16
+   ```
+
+   注意：4 个 section 按文件顺序**连续链式**，`prev` 不跨 section 清零（N9 侧 prev 缓冲在 `gp-1548 = 0x02096dc8`）。密钥有效性可用下式校验：
+
+   ```text
+   AES_128_ECB_Decrypt(slot0, 00*16) == b48d136fe376127cc5f91fb483e9d660
+   ```
+
+### 4. 从设备运行时表读取 key
+
+在设备上执行：
+
+```bash
+ssh root@<device> 'sh -s' < firmware-key/read_key_table_device.sh > keytable.log
+python3 firmware-key/extract_key.py keytable.log
+```
+
+期望输出：
+
+```text
+slot0=037a662064540df466544f95285ba2e2
+slot1=66334723e03c660d1566ef4df5282c82
+slot2=2f1eec1dbd0c3b0f7e7666b123282822
+slot3=672f7296fa58a32e5153a1662df9e028
+AES_DECRYPT_SLOT0_0=b48d136fe376127cc5f91fb483e9d660
+verify=OK
+```
+
+也可以只读 slot0 的 4 个 word（`0x02090644`，count `0x4`）：
+
+```bash
+dmesg -c >/dev/null 2>&1
+printf "1d 02090644 4\n" > /proc/driver/wmt_dbg
+sleep 0.2
+dmesg | grep -E 'wmt_dbg_reg_dump:(DUMP |DUMPFAIL)' | sed 's/.*wmt_dbg_reg_dump://'
+# DUMP 02090644=20667a03
+# DUMP 02090648=f40d5464
+# DUMP 0209064c=954f5466
+# DUMP 02090650=e2a25b28
+```
+
+小端拼成 16 字节即 `037a662064540df466544f95285ba2e2`。
+
+### 5. 用原版固件验证 key（逐字节 roundtrip）
+
+```bash
+# 原版固件来自香橙派 4G-IoT Android SDK（或自己的原机备份）
+md5sum WIFI_RAM_CODE_6735
+# 期望 f6557145af2103d442ee75d3b359bb3c
+
+KEY=$(python3 firmware-key/extract_key.py keytable.log | awk -F= '/^slot0=/{print $2}')
+python3 firmware-key/decrypt_wifi_fw.py WIFI_RAM_CODE_6735 --key "$KEY" --out WIFI_RAM_CODE_6735.plain.bin
+```
+
+期望输出：
+
+```text
+AES_DECRYPT_KEY_0=b48d136fe376127cc5f91fb483e9d660
+magic=MTKW crc=0x0af63156 sections=4 fw_md5=f6557145af2103d442ee75d3b359bb3c
+section[0] off=0x50 len=0x2070 dest=0x0006a000
+section[1] off=0x20c0 len=0x4650 dest=0x0209f800
+section[2] off=0x6710 len=0x48450 dest=0xf0006000
+section[3] off=0x4eb60 len=0x19980 dest=0xf0054400
+roundtrip=OK plain_size=427152 plain_md5=a565c00d9af9cc53d321aab7709422f3
+wrote: WIFI_RAM_CODE_6735.plain.bin
+```
+
+固件格式：`MTKW` 4 字节 magic；offset 4 为 `crc32(file[8:])`；offset 8 为 section 数（4）；offset 16 起每 16 字节一个 section descriptor：`<file_offset, zero, length, dest_addr>`（小端）。`decrypt_wifi_fw.py` 会校验头的 CRC32、解析 4 个 section、连续链式解密，再按反公式重加密，只有 roundtrip 逐字节等于原固件才报告 `roundtrip=OK`。
+
+如要生成修改后的固件：在还原出的明文上打补丁，再按 `C_i = AES_128_ECB_Decrypt(K, P_i) XOR P_{i-1}`（4 段连续链式）重新加密并更新 offset 4 的 CRC32；输出 `.bin` 放到本地 `out/`，不要提交到仓库（`.gitignore` 已忽略 `*.bin`）。
+
+### 6. 复现注意事项
+
+- 上述地址/ROM md5 对应本次测试设备的 `WIFI_RAM_CODE_6735` 和 N9 ROM 版本；若 ROM 版本不同，按第 3 步从字符串/`0x11cf0`/`gp` 相对偏移重新定位 key table。
+- N9 key table 不是 AP efuse/PDA key；`/proc/driver/wmt_dbg` 的 `1d` 读取依赖 WMT 已初始化。
+- 本仓库不包含原版/补丁后固件二进制；原版固件从香橙派仓库获取，补丁固件本地生成。
 
 ## 相关仓库与驱动支持
 
