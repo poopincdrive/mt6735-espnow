@@ -99,7 +99,9 @@ python3 scripts/serial_mon.py COM5
 - `dump_fw_plain_runtime_device.sh`：设备端经 `/proc/driver/wmt_dbg` 从 N9 运行时内存 dump ROM 已解密的 4 个固件 section 明文
 - `reconstruct_fw_plain_runtime.py`：还原运行时 dump 为 `secN_runtime.bin`，并与主机侧解出的干净明文逐块对比
 
-> 原版 `WIFI_RAM_CODE_6735` 来源仓库：<https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`master` 分支路径 `firmware/WIFI_RAM_CODE_6735`，即 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external/blob/master/firmware/WIFI_RAM_CODE_6735>），也可以使用自己设备备份的原机固件；md5 应为 `f6557145af2103d442ee75d3b359bb3c`。本仓库不包含原版或修改后的固件二进制。
+> `WIFI_RAM_CODE_6735` 参考来源仓库：<https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`master` 分支路径 `firmware/WIFI_RAM_CODE_6735`，即 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external/blob/master/firmware/WIFI_RAM_CODE_6735>）。
+>
+> **版本注意**：该仓库当前文件是另一版 MT6735 构建，大小 `408464`、md5 `33a4ff3aeb42f82cd1521820f1249f8d`；它可以用同一 slot0 key 解密并 roundtrip 通过，但 section 长度/明文 md5 与本文档实测的设备原机固件不同。本文档中的精确输出对应本设备备份的 stock 固件：大小 `427232`、md5 `f6557145af2103d442ee75d3b359bb3c`。若要逐字节复现本文档的 section 输出，请使用自己设备备份的原机固件；使用 OrangePi 文件也能验证 key/算法，只是输出字段不同。本仓库不包含原版或修改后的固件二进制。
 
 ### 0. 前置条件
 
@@ -246,14 +248,15 @@ dmesg | grep -E 'wmt_dbg_reg_dump:(DUMP |DUMPFAIL)' | sed 's/.*wmt_dbg_reg_dump:
 ### 5. 用原版固件验证 key 并 dump 解密后的明文固件（主机侧）
 
 ```bash
-# 原版固件来自：
-# https://github.com/orangepi-xunlong/OrangePi4G-iot_external
+# 本文档实测的 stock 固件是本设备备份：
+#   大小 427232；期望 md5：f6557145af2103d442ee75d3b359bb3c
+# 也可从 OrangePi 仓库下载参考文件：
+#   https://github.com/orangepi-xunlong/OrangePi4G-iot_external
 #   master 分支 firmware/WIFI_RAM_CODE_6735
-# 下载示例：
-#   curl -L -o WIFI_RAM_CODE_6735 https://github.com/orangepi-xunlong/OrangePi4G-iot_external/raw/master/firmware/WIFI_RAM_CODE_6735
-# 或使用自己设备备份的原机固件；期望 md5：f6557145af2103d442ee75d3b359bb3c
+#   该仓库当前文件是另一构建（大小 408464，md5 33a4ff3aeb42f82cd1521820f1249f8d），
+#   同 key 可解密，但 section 布局和下面的期望输出会不同。
 md5sum WIFI_RAM_CODE_6735
-# 期望 f6557145af2103d442ee75d3b359bb3c
+# 设备原机备份期望：f6557145af2103d442ee75d3b359bb3c
 
 KEY=$(python3 firmware-key/extract_key.py keytable.log | awk -F= '/^slot0=/{print $2}')
 python3 firmware-key/decrypt_wifi_fw.py WIFI_RAM_CODE_6735 --key "$KEY" \
@@ -288,6 +291,8 @@ section[3]_plain md5=2e139dae0c18afbbe5dd444806a9a7cc wrote=plain_sections/sec3_
 | `plain_sections/sec3_plain.bin` | 104832 | `2e139dae0c18afbbe5dd444806a9a7cc` | 加载地址 `0xf0054400` |
 
 固件格式：`MTKW` 4 字节 magic；offset 4 为 `crc32(file[8:])`；offset 8 为 section 数（4）；offset 16 起每 16 字节一个 section descriptor：`<file_offset, zero, length, dest_addr>`（小端）。`decrypt_wifi_fw.py` 会校验头的 CRC32、解析 4 个 section、连续链式解密，再按反公式重加密，只有 roundtrip 逐字节等于原固件才报告 `roundtrip=OK`。
+
+如果用 OrangePi 仓库当前文件（md5 `33a4ff3aeb42f82cd1521820f1249f8d`）验证，脚本会提示 `NOTE: fw md5 differs from tested original`；仍可得到 `roundtrip=OK`，但 section 长度/明文 md5 为另一组值（该文件 header CRC `0xd80429ca`，4 段长度 `0x20a0/0x4040/0x4c090/0x119d0`，合并明文大小 `408384`、md5 `fc93a041b4649086db148b3b37c04807`）。这属于不同固件构建，不是解密失败。
 
 如要生成修改后的固件：在还原出的明文上打补丁，再按 `C_i = AES_128_ECB_Decrypt(K, P_i) XOR P_{i-1}`（4 段连续链式）重新加密并更新 offset 4 的 CRC32；输出 `.bin` 放到本地 `out/`，不要提交到仓库（`.gitignore` 已忽略 `*.bin`）。
 
@@ -352,7 +357,7 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 
 - 上述地址/ROM md5 对应本次测试设备的 `WIFI_RAM_CODE_6735` 和 N9 ROM 版本；若 ROM 版本不同，按第 3 步从字符串/`0x11cf0`/`gp` 相对偏移重新定位 key table。
 - N9 key table 不是 AP efuse/PDA key；`/proc/driver/wmt_dbg` 的 `1d` 读取依赖 WMT 已初始化。
-- 本仓库不包含原版/补丁后固件二进制；原版固件从 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`）获取，补丁固件本地生成。
+- 本仓库不包含原版/补丁后固件二进制；可参考 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`，注意当前版本与本设备 stock 备份不同），或使用自己设备备份的原机固件；补丁固件本地生成。
 
 ## 原版 WiFi 固件能力分析
 

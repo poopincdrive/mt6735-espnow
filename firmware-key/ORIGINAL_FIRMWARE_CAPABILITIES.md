@@ -7,7 +7,8 @@
 - 容器：`MTKW`，CRC32（offset 4）= `0x0af63156`（覆盖 `file[8:]`）
 - 明文 build 信息：`Build Time: Date:Jun  3 2016 Time:10:35:02`
 - 明文平台字符串：`A-Die MT6625L`
-- 解密/校验流程见 [README](../README.md) 的“从设备 N9 ROM 获取 WiFi 固件解密 key（完整复现流程）”；原版固件来源为 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external> 的 `firmware/WIFI_RAM_CODE_6735`。
+- 解密/校验流程见 [README](../README.md) 的“从设备 N9 ROM 获取 WiFi 固件解密 key（完整复现流程）”。
+- 参考仓库：<https://github.com/orangepi-xunlong/OrangePi4G-iot_external> 的 `firmware/WIFI_RAM_CODE_6735`。注意该仓库当前文件是另一版 MT6735 构建（大小 `408464`、md5 `33a4ff3aeb42f82cd1521820f1249f8d`，同 key 可解密但 section/md5 不同）；本文分析对象是本设备备份的 stock 固件（大小 `427232`、md5 `f6557145af2103d442ee75d3b359bb3c`）。
 
 > 说明：本分析来自对原版固件解密明文的静态分析（字符串、section 布局、已有反汇编/内存调试记录）以及原版固件实机兼容性测试。  
 > 本文统一称测试设备为 **MT6735 设备**（MT6735M + MT6625L 的 4G 便携 WiFi 设备）；历史日志、旧源码标识或早期笔记中出现的 “WOO” 只是该设备的早期内部代号，指的就是 MT6735 设备。  
@@ -206,4 +207,4 @@ grep -niE 'RSN|PMF|BIP|TKIP|WAPI|P2P|BOW|TDLS|UAPSD|WMM|ADDBA|AMPDU|GSCAN|PNO|NL
 
 按 `Build Time`、`A-Die`、`wifi/mgmt/tdls.c`、`wifi/mgmt/rrm_measure.c`、`rxmProcessActionFrame` 等特征可确认解密明文就是原版 stock 固件。
 
-> 本仓库不包含 stock 固件二进制、补丁固件或运行时 dump；原版固件请从 OrangePi4G-iot_external 仓库获取，按 README 的流程本地解密和验证。
+> 本仓库不包含 stock 固件二进制、补丁固件或运行时 dump；请使用自己设备备份的原机固件（本文分析对象，md5 `f6557145af2103d442ee75d3b359bb3c`）或参考 OrangePi4G-iot_external 仓库文件（版本不同），按 README 的流程本地解密和验证。
