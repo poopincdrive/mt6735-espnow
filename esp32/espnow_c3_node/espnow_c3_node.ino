@@ -11,6 +11,14 @@
 #include <esp_log.h>
 #include "esp_private/wifi.h"
 
+// AirM2M_CORE_ESP32C3 onboard USB Type-C is wired to the ESP32-C3 native
+// USB Serial/JTAG. With the board default CDCOnBoot=Disabled, Arduino's
+// Serial maps to UART0 instead of USB, so the USB-C console stays silent.
+// Build with FQBN: esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc
+#if !ARDUINO_USB_CDC_ON_BOOT
+#error "AirM2M_CORE_ESP32C3 USB Type-C console requires CDCOnBoot=cdc (ARDUINO_USB_CDC_ON_BOOT=1)"
+#endif
+
 static uint8_t g_channel = 3;
 
 static const uint8_t MTK_MAC[6] = {0x00, 0x0a, 0xf5, 0x90, 0x53, 0x43};

@@ -22,16 +22,18 @@ esp32/
 
 - 开发板：合宙（AirM2M）ESP32-C3 核心板（4MB Flash）
 - **正确 Arduino 板型：`AirM2M_CORE_ESP32C3`**（不要选成通用 `ESP32C3 Dev Module`）
-  - 默认 FQBN：`esp32:esp32:AirM2M_CORE_ESP32C3`
-  - 若使用板载原生 USB Serial/JTAG 作为 `Serial` 控制台：`esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`（板型默认 `CDCOnBoot=Disabled`）
+  - **板载 USB Type-C 串口必须使用的 FQBN**：`esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`
+  - 板载 USB Type-C 接的是 ESP32-C3 原生 USB Serial/JTAG（不是 CH340/CP2102 串口桥）。板型默认 `CDCOnBoot=Disabled` → `ARDUINO_USB_CDC_ON_BOOT=0` → Arduino 的 `Serial` 实际是 **UART0**，Type-C 口不会有 `Serial` 输出。必须把 `CDC On Boot` 设为 `Enabled`（FQBN 加 `:CDCOnBoot=cdc`），此时 `ARDUINO_USB_CDC_ON_BOOT=1`，`Serial` 才映射到 `HWCDCSerial`，走板载 Type-C USB CDC。
+  - ESP32-C3 在 `platform.txt` 中固定 `-DARDUINO_USB_MODE=1`（Hardware CDC and JTAG），所以不需要额外选 USB Mode；`Serial.begin(115200)` 中的波特率对 USB CDC 只是兼容参数，实际速率由 USB 决定，主机终端按 115200 打开即可。
+  - 当前 `espnow_c3_enc6.ino` / `espnow_c3_node.ino` 顶部已加入编译期检查：`#if !ARDUINO_USB_CDC_ON_BOOT` 直接 `#error`，如果用默认 FQBN（不带 `CDCOnBoot=cdc`）编译会报错，避免刷出 Type-C 串口无输出的固件。
   - 之前测试记录中曾误用了通用板型 `esp32:esp32:esp32c3:CDCOnBoot=cdc`（`ESP32C3 Dev Module`），这不是合宙核心板的正确板型；板型选错会导致 bootloader/Flash/分区参数不匹配，之前遇到的启动复位循环很可能就是选错板型造成的
 - 板型默认参数（来自 `esp32/3.3.2-cn/boards.txt` 的 `AirM2M_CORE_ESP32C3` 条目）：
   - Flash：4MB、`dio`、80MHz
   - PartitionScheme：`default`（Default 4MB with spiffs，1.2MB APP / 1.5MB SPIFFS，最大 app 1,310,720 B）
   - bootloader 地址：`0x0`
   - CPU：160MHz
-- USB串口：测试主机当时枚举为 `COM135`，115200；不同主机/线缆按实际端口修改
-- 代码本身没有 GPIO/外设依赖，只用 `Serial` + WiFi/ESP-NOW，**板型差异主要在 Arduino 板型选择/编译/烧录配置，不在例程代码逻辑**
+- USB串口：板载 Type-C 枚举出的 USB CDC 端口在测试主机当时为 `COM135`，115200；不同主机/线缆按实际端口修改
+- 代码本身没有 GPIO/外设依赖，只用 `Serial`（USB CDC）+ WiFi/ESP-NOW，**串口是否走 Type-C 取决于 `CDCOnBoot=cdc` 编译选项，不能只用板型默认配置**
 - Arduino-ESP32 core（历史测试记录）：
   - `espnow_c3_enc6`：`3.3.2-cn`（ESP-IDF 5.5）
   - 早期 `espnow_c3_node` / `enc4`：`2.0.10-cn`（ESP-IDF 4.4）
@@ -68,7 +70,7 @@ esp32/
 
 ## 烧录注意事项（合宙 ESP32-C3 核心板）
 
-- **优先在 Arduino IDE / arduino-cli 里选择正确的 `AirM2M_CORE_ESP32C3` 板型**，由板型自带的 bootloader/Flash/分区配置生成并烧录（默认 4MB、`dio`、`default` 分区）。
+- **优先在 Arduino IDE / arduino-cli 里选择正确的 `AirM2M_CORE_ESP32C3` 板型，并把 `CDC On Boot` 设为 `Enabled`**（对应 FQBN `esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`），由板型自带的 bootloader/Flash/分区配置生成并烧录（默认 4MB、`dio`、`default` 分区）。
 - 之前使用通用 `ESP32C3 Dev Module` 板型时，曾遇到 arduino-cli 新生成 bootloader 启动后复位循环，并临时改用旧 bootloader + 旧 4MB 分区表 + `boot_app0.bin`、app 偏移 `0x10000` 绕过；该问题很可能来自板型选错。使用正确的 `AirM2M_CORE_ESP32C3` 板型后应重新用板型默认配置验证，不必直接套用旧 Dev Module 的参数。
 - 如果仍需手动 esptool 烧录，请按 `AirM2M_CORE_ESP32C3` 板型生成的 bootloader/分区偏移和 Flash 参数操作（默认 4MB/dio/80MHz、app 偏移 `0x10000`；串口按实际修改）：
 
