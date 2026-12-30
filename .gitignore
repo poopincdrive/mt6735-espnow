@@ -1,0 +1,32 @@
+# build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+*.d
+*.tmp
+*.swp
+*~
+__pycache__/
+*.pyc
+
+# compiled tools / binaries
+/espnow_tx
+/espnow_exact
+/create_if
+build/
+out/
+
+# firmware / device images / secrets (must never be committed)
+WIFI_RAM_CODE*
+*.bin
+*.img
+*.elf
+*.hex
+*.pem
+*.key
+*.p12
+*.pfx
+.id_rsa
+.id_ed25519
