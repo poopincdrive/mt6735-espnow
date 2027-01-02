@@ -4,7 +4,7 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
 
 这个仓库包含在 MT6735 设备上发送/调试 ESP-NOW 兼容管理帧（802.11 vendor-specific Action frame，Category 127，OUI `18:fe:34`）的用户态工具、串口抓包脚本和 ESP32-C3 测试例程。
 
-> 本仓库源码树包含用户态工具、ESP32 测试例程、脚本及固件逆向说明；预构建固件、提取出的明文固件、反汇编/反编译包作为 GitHub Release assets 发布：<https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230>。源码树仍不包含 rootfs、NVRAM 或密码/token。  
+> 本仓库源码树包含用户态工具、ESP32 测试例程、脚本及固件逆向说明；预构建固件、提取出的明文固件、反汇编/反编译包作为 GitHub Release assets 发布：<https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20270103>。源码树仍不包含 rootfs、NVRAM 或密码/token。  
 > 固件解密 key 的完整提取/验证流程见下文“从设备 N9 ROM 获取 WiFi 固件解密 key”。  
 > 内核/驱动的 ESP-NOW 通路支持在 [poopincdrive/mt6735-4gdoogle](https://github.com/poopincdrive/mt6735-4gdoogle) 中维护。
 
@@ -16,7 +16,7 @@ ESP-NOW userspace experiments and protocol notes for **MediaTek MT6735 / MT6625*
   - `wlan/gen2/nic/nic_rx.c`：把 Action No Ack (`0xE0`) 分发给 `nicRxProcessActionFrame`；支持带 CCMP 头的受保护 action frame 转发。
   - `wlan/gen2/os/linux/gl_init.c`、`gl_p2p.c`：`mgmt_stypes` 增加 Action + Action No Ack 接收位。
   - `wlan/gen2/os/linux/gl_cfg80211.c`、`gl_p2p_cfg80211.c`：`update_mgmt_frame_registrations` 把 Action / Action No Ack 映射到固件的 `PARAM_PACKET_FILTER_ACTION_FRAME`。
-- 驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；但原版 MT6630 主固件仍有 Action category/PN0 过滤，`ESP32 → MT6735 设备` 加密单播不可靠，完整双向加密 ESP-NOW 需要配套固件 Protected Action bypass hook。最低限度补丁清单见 [firmware-key/ESPNOW_MIN_PATCHES.md](firmware-key/ESPNOW_MIN_PATCHES.md)；当前 `qosfix17` release 固件已集成该 hook，但完整双向加密仍需按文档做最终 30/30 回归。
+- 驱动侧已经有 ESP-NOW 所需管理帧收发的基础通路；但原版 MT6630 主固件仍有 Action category/PN0 过滤，`ESP32 → MT6735 设备` 加密单播不可靠，完整双向加密 ESP-NOW 需要配套固件 Protected Action bypass hook。最低限度补丁清单见 [firmware-key/ESPNOW_MIN_PATCHES.md](firmware-key/ESPNOW_MIN_PATCHES.md)；当前 `qosfix18` release 固件已集成该 hook，但完整双向加密仍需按文档做最终 30/30 回归。
 
 ## 目录结构
 
@@ -88,6 +88,17 @@ python3 scripts/serial_mon.py COM5
 
 ## 从设备 N9 ROM 获取 WiFi 固件解密 key（完整复现流程）
 
+### 设备 N9 ROM 是什么
+
+- MT6735 SoC 内除了运行 Linux 的应用处理器（AP）外，还有一个独立的连接子系统 **CONNSYS**，MediaTek 内部代号 **N9**。N9 是一颗 Andes NDS32（`nds32le`）架构的 MCU，WiFi/BT/FM/GPS 的固件都运行在它上面；`WIFI_RAM_CODE_6735` 就是 N9 的 WiFi 主固件（NDS32 代码，加载/运行在 N9 的 RAM/XRAM，例如主代码段 `0xf0006000`）。
+- 本文所说的“**N9 ROM**”指 **N9/CONNSYS MCU 内部的 boot ROM 及其运行时数据区**，是通过 WMT debug 读命令按 N9 地址空间读出的 `0x00000..0x5ffff`（384KB）运行时镜像。它不是：
+  - 手机/Android 的 ROM 或系统分区；
+  - AP（应用处理器）的 bootloader/ATF/U-Boot；
+  - 外部 flash 里的独立文件，也不是 MT7697/MT7603 的 ROM。
+- 这份 384KB 镜像里包含 N9 启动/固件下载处理代码（`wifi/ROM/wifi_authen_6582.c` 对应的函数 `0x11cf0`）以及初始化数据区中的 4-slot 静态 AES key 表（N9 地址 `0x02090644`，经 `gp = 0x020973d4` 相对偏移 `-0x6d90` 访问）。WiFi 固件下载时，N9 ROM 代码使用 WIFISYS 硬件块 `0x60150000` 和 slot0 key 解密 `WIFI_RAM_CODE_6735`，再放入 N9 RAM/XRAM 运行。
+- 注意 MT6735 的 N9 外设映射与 MT7697/MT7603 不同（例如 `0x81070000` EFUSE_MAC、`0x81090000` PDA 在 MT6735 上读回为 0），不要套用 MT7697 的 ROM/EFUSE 地址。
+- 由于它是**运行时** dump（包含已加载的 ROM patch 和运行时改写数据），其 md5 对应本次实测设备/ROM 版本（`2e38d37f3b07bdc8baf6c31e193a70ba`）；不同设备 ROM 版本可能不同。
+
 本节记录如何从 MT6735 设备自身的 N9/CONNSYS ROM/运行时表提取 `WIFI_RAM_CODE_6735` 的 AES 解密 key，并用原版固件做逐字节加解密往返验证。该 key 是 N9 运行时 key 表中的静态 slot key，不是 AP efuse/PDA key，也不是从固件文件爆破出来的。
 
 配套脚本在 `firmware-key/`：
@@ -102,7 +113,7 @@ python3 scripts/serial_mon.py COM5
 
 > `WIFI_RAM_CODE_6735` 参考来源仓库：<https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`master` 分支路径 `firmware/WIFI_RAM_CODE_6735`，即 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external/blob/master/firmware/WIFI_RAM_CODE_6735>）。
 >
-> **版本注意**：该仓库当前文件是另一版 MT6735 构建，大小 `408464`、md5 `33a4ff3aeb42f82cd1521820f1249f8d`；它可以用同一 slot0 key 解密并 roundtrip 通过，但 section 长度/明文 md5 与本文档实测的设备原机固件不同。本文档中的精确输出对应本设备备份的 stock 固件：大小 `427232`、md5 `f6557145af2103d442ee75d3b359bb3c`。若要逐字节复现本文档的 section 输出，请使用自己设备备份的原机固件（或直接从 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230) 下载本设备 stock/明文/补丁固件与反编译包）；使用 OrangePi 文件也能验证 key/算法，只是输出字段不同。源码树不包含固件二进制。
+> **版本注意**：该仓库当前文件是另一版 MT6735 构建，大小 `408464`、md5 `33a4ff3aeb42f82cd1521820f1249f8d`；它可以用同一 slot0 key 解密并 roundtrip 通过，但 section 长度/明文 md5 与本文档实测的设备原机固件不同。本文档中的精确输出对应本设备备份的 stock 固件：大小 `427232`、md5 `f6557145af2103d442ee75d3b359bb3c`。若要逐字节复现本文档的 section 输出，请使用自己设备备份的原机固件（或直接从 [Release fw-re-20270103](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20270103) 下载本设备 stock/明文/补丁固件与反编译包）；使用 OrangePi 文件也能验证 key/算法，只是输出字段不同。源码树不包含固件二进制。
 
 ### 0. 前置条件
 
@@ -358,7 +369,7 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 
 - 上述地址/ROM md5 对应本次测试设备的 `WIFI_RAM_CODE_6735` 和 N9 ROM 版本；若 ROM 版本不同，按第 3 步从字符串/`0x11cf0`/`gp` 相对偏移重新定位 key table。
 - N9 key table 不是 AP efuse/PDA key；`/proc/driver/wmt_dbg` 的 `1d` 读取依赖 WMT 已初始化。
-- 源码树不包含原版/补丁后固件二进制；需要现成文件时直接下载 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230)（含 stock、明文、qosfix17 和反编译包）。也可参考 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`，注意当前版本与本设备 stock 备份不同），或使用自己设备备份的原机固件。
+- 源码树不包含原版/补丁后固件二进制；需要现成文件时直接下载 [Release fw-re-20270103](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20270103)（含 stock、明文、qosfix18 和反编译包）。也可参考 <https://github.com/orangepi-xunlong/OrangePi4G-iot_external>（`firmware/WIFI_RAM_CODE_6735`，注意当前版本与本设备 stock 备份不同），或使用自己设备备份的原机固件。
 
 ## 原版 WiFi 固件能力分析
 
@@ -380,22 +391,23 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 最低改动集合：
 
 - **驱动：不需要单独打补丁**。mainline `wlan_gen2` 移植只在 [poopincdrive/mt6735-4gdoogle](https://github.com/poopincdrive/mt6735-4gdoogle) 维护，当前 commit `f6e71854c6f667b9fca3b6ec095dade9c809b7a3` 已包含全部 ESP-NOW/AP 驱动改动与 clean6（`cfg80211.ko` 放行未连接 Action/Protected Action，`wlan_gen2.ko` 支持 Action No Ack `0xE0`、Protected Action RX、ROC 处理和 AP 删除稳定性）。这些改动基于新 mainline 内核的移植，不适用于 3.18 旧驱动内核，也不需要在 `mt6735-4gdoogle` 上重复应用。
-- 固件 Protected Action bypass hook：handler 放 `0xf004de80`，跳转 `0xf004de7c`→`0xf004df66`，Action 表指针 `0xf00670cc` `0xf002faac`→`0xf004de80`（已包含在 qosfix17 release 固件中；旧的 `espnow_fix_aes.bin` 位置不安全，勿用于 WPA2）
+- 固件 Protected Action bypass hook：handler 放 `0xf004de80`，跳转 `0xf004de7c`→`0xf004df66`，Action 表指针 `0xf00670cc` `0xf002faac`→`0xf004de80`（已包含在 qosfix18 release 固件中；旧的 `espnow_fix_aes.bin` 位置不安全，勿用于 WPA2）
 - 用户态：`src/espnow_sec.c`（CCMP/PMK+LMK/v1/v2/64 位防重放窗口）；`scripts/build_espnow_sec.sh`
 - ESP32：`esp32/espnow_c3_enc6/`，`AirM2M_CORE_ESP32C3`，FQBN `esp32:esp32:AirM2M_CORE_ESP32C3:CDCOnBoot=cdc`，Arduino-ESP32 core 3.3.2
 
-注意：qosfix17 的固件 hook 已集成，但 `ESP32 → MT6735` 加密单播的 30/30 长测回归尚未完成，验证步骤见文档第 5 节。
+注意：qosfix18 的固件 hook 已集成，但 `ESP32 → MT6735` 加密单播的 30/30 长测回归尚未完成，验证步骤见文档第 5 节。
 
 ## 目前对 WiFi 固件的改造
 
 详见：[firmware-key/FIRMWARE_MODIFICATIONS.md](firmware-key/FIRMWARE_MODIFICATIONS.md)。
 
-当前固件 `WIFI_RAM_CODE_6735_dualap_bss2init_qosfix17.bin`（md5 `3e8f9cbb5910ccd5fc35a4945dbf5207`）相对原版 stock 的主要改造：
+当前固件 `WIFI_RAM_CODE_6735_dualap_bss2init_qosfix18.bin`（md5 `ecfbf5cebc2bd66f7f415da9b4ab695b`）相对原版 stock 的主要改造：
 
 - BSS2/nettype2 从 legacy BOW 槽位改造成普通第三 AP：独立 BSS/own-MAC slot 2、beacon desc/frame buffer、公共 `set_bss_info`/WPA2/group key 路径、去掉 BOW +6 字节 header、修正 NULL STA_REC 广播路径
 - 每 BSS 独立模板/构造器基址（`nettype << 8`）与 beacon queue 重映射：AIS→Q4、P2P→Q12、BSS2→Q5
 - 关闭误伤 P2P 的 CNM GO absence 调度；补齐 BSS2 group key 删除/abort 清理
-- 同 AP 双 STA：`lookup_rx`（`f0058060`，按 RA/own-MAC + nettype 查 STA_REC）和 `lookup_key`（`f0058200`，按 nettype+peer MAC 查 STA_REC）
+- 同 AP 双 STA：`lookup_rx`（`f006d100`，按 RA/own-MAC + nettype 查 STA_REC）和 `lookup_key`（`f006d1c0`，按 nettype+peer MAC 查 STA_REC）
+- qosfix18 修复：qosfix17 把 `keydel_bss2` / `abort_clear` / `lookup_rx` / `lookup_key` 四个 cave 放在 `0xf0058000/20/60/200`，该区域实际是 N9 运行时 trace/log 缓冲区（`0xf0054400..0xf005d0ac`，镜像中为全零但运行期会被日志文本覆盖），快速连续扫描数次后 `lookup_rx` cave 被覆盖导致固件卡死；qosfix18 将四个 cave 全部迁移到未使用且运行期保持全零的 `0xf006d0c0..0xf006d250`（`keydel_bss2`=`f006d0c0`、`abort_clear`=`f006d0e0`、`lookup_rx`=`f006d100`、`lookup_key`=`f006d1c0`）
 - 集成 ESP-NOW Protected Action bypass hook（`f004de80` / `f00670cc`）
 - **未改**：ROM patch、NVRAM/RF 校准、下载密钥/加密协议；P2P STA 30 秒 timeout 由 clean6 驱动侧修复
 
@@ -414,5 +426,5 @@ section[3] base=0xf0054400 size=104832 md5=d1bbbcce38a932a380351687869ff1a5 wrot
 
 ## 注意
 
-- 源码树不包含设备固件（`WIFI_RAM_CODE_*`）、内核模块二进制、NVRAM、rootfs、生产密钥或测试密码；固件、明文固件及反编译产物仅在 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230) 发布，二进制不适用仓库脚本/文档的 MIT 许可。
+- 源码树不包含设备固件（`WIFI_RAM_CODE_*`）、内核模块二进制、NVRAM、rootfs、生产密钥或测试密码；固件、明文固件及反编译产物仅在 [Release fw-re-20270103](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20270103) 发布，二进制不适用仓库脚本/文档的 MIT 许可。
 - 串口脚本中的 `COM3` 只是通用默认值，请根据主机实际端口修改或传参。
