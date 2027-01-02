@@ -118,7 +118,7 @@ nettype 2 在原版固件中有多处 BOW 专用假设：
    - 原版 `rxmLookupStaRecIndexFromTA()` / `FUN_ram_f002f3e4()` 只按 TA（AP BSSID）查找 STA_REC，返回第一个匹配项；
    - `privacy.c` 的 ADD/REMOVE_KEY 也只按 key MAC 查 STA_REC，不区分 nettype；
    - 两个 STA（AIS `wlan0` + P2P `p2psta`）连同一个 AP BSSID 时，第二个 STA 的 auth/assoc/EAPOL 和 key 安装都会落到错误的 STA_REC。
-   - 解决：需要 qosfix17 的 `lookup_rx`（先按 RA 匹配 BSS own MAC 得 nettype，再按 TA+nettype 找 STA_REC）和 `lookup_key`（按 nettype+peer MAC 找 STA_REC）。
+   - 解决：需要 qosfix18 的 `lookup_rx`（先按 RA 匹配 BSS own MAC 得 nettype，再按 TA+nettype 找 STA_REC）和 `lookup_key`（按 nettype+peer MAC 找 STA_REC）。
 
 3. **P2P STA 约 30 秒断开**
    - 这是固件 BSS+0x190 的 30 秒 connect-timeout 定时器（回调 `f0018aa8`，超时发 `EVENT_ID_BSS_BEACON_TIMEOUT` reason=2）与驱动配合问题；
@@ -174,8 +174,8 @@ nettype 2 在原版固件中有多处 BOW 专用假设：
 | P2P STA / GC 连接 legacy AP | 固件有 P2P STA 路径，但有 30s timeout 机制 | 需 clean6 驱动 PM 修复；本次未单独用 stock 固件复测 | 不改固件即可修驱动侧问题 |
 | AIS + P2P 双 AP 并发 | 默认 beacon 都走 q7，空口冲突 | 不可直接使用 | 需 beacon queue 重映射补丁 |
 | 第三 BSS / BSS2 AP | nettype 2 是 BOW 专用，不是普通 AP | 不可直接使用 | 需 qosfix 系列固件补丁 + 驱动支持 |
-| 三 BSS：AIS STA + P2P STA + BSS2 AP | 原版不支持 | 不可直接使用 | 需 qosfix17 + clean6（已另证） |
-| 同 AP 双 STA（同一 BSSID） | 只按 TA 查 STA_REC，不支持 | 不可直接使用 | 需 qosfix17 `lookup_rx`/`lookup_key` |
+| 三 BSS：AIS STA + P2P STA + BSS2 AP | 原版不支持 | 不可直接使用 | 需 qosfix18 + clean6（已另证） |
+| 同 AP 双 STA（同一 BSSID） | 只按 TA 查 STA_REC，不支持 | 不可直接使用 | 需 qosfix18 `lookup_rx`/`lookup_key` |
 | BSS2 WPA2/CCMP AP | 原版 BOW 路径不适用于普通 AP | 不可直接使用 | 需 qosfix9+ 及 group key 路由补丁 |
 | 明文 ESP-NOW v1/v2 双向 | Action 帧路径存在 | 配驱动补丁通过 | 原版固件可保留 |
 | MT6735 设备 → ESP32 加密 ESP-NOW | 发送路径可用 | 配驱动补丁通过 | 原版固件可保留 |
@@ -187,7 +187,7 @@ nettype 2 在原版固件中有多处 BOW 专用假设：
 ## 8. 对固件修改/复现的启示
 
 1. **先区分“原版能力”和“补丁新增能力”**：原版固件是 AIS+P2P 双 BSS、WPA2/WMM/802.11n 的成熟量产固件；BSS2 AP、三 BSS 并发、同 AP 双 STA、完整加密 ESP-NOW 都是后期补丁能力，不应回写成原版已有功能。
-2. **原版固件适合作为基础的功能验证**：如果只需要单 STA 上网，stock 固件 + 当前 clean6 驱动即可；不需要 BSS2/qosfix17 补丁。
+2. **原版固件适合作为基础的功能验证**：如果只需要单 STA 上网，stock 固件 + 当前 clean6 驱动即可；不需要 BSS2/qosfix18 补丁。
 3. **需要三 BSS 或加密 ESP-NOW 时**：必须清楚补丁改了哪些原版假设（BSS slot、beacon queue、STA_REC 查找、key 查找、nettype2 BOW 逻辑、Action category 过滤），并在打包/部署时把固件和驱动成对管理。
 4. **资源边界**：20 个 STA_REC、2 个硬件 BSSID slot、单射频同信道、20 个 AID 是所有上层功能共享的硬约束；设计多 AP/多 STA 场景时需先满足这些约束。
 
@@ -207,4 +207,4 @@ grep -niE 'RSN|PMF|BIP|TKIP|WAPI|P2P|BOW|TDLS|UAPSD|WMM|ADDBA|AMPDU|GSCAN|PNO|NL
 
 按 `Build Time`、`A-Die`、`wifi/mgmt/tdls.c`、`wifi/mgmt/rrm_measure.c`、`rxmProcessActionFrame` 等特征可确认解密明文就是原版 stock 固件。
 
-> 源码树不包含 stock 固件二进制、补丁固件或运行时 dump；本文分析的 stock 固件、提取出的明文固件、qosfix17 补丁固件及反编译产物已打包在 [Release fw-re-20261230](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20261230)，也可使用自己设备备份的原机固件（md5 `f6557145af2103d442ee75d3b359bb3c`）按 README 流程本地解密/验证。二进制 artifact 不适用仓库脚本/文档的 MIT 许可。
+> 源码树不包含 stock 固件二进制、补丁固件或运行时 dump；本文分析的 stock 固件、提取出的明文固件、qosfix18 补丁固件及反编译产物已打包在 [Release fw-re-20270103](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20270103)，也可使用自己设备备份的原机固件（md5 `f6557145af2103d442ee75d3b359bb3c`）按 README 流程本地解密/验证。二进制 artifact 不适用仓库脚本/文档的 MIT 许可。
