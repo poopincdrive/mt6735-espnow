@@ -107,7 +107,6 @@ original:
 ### 3.3 当前可用固件与旧实验固件
 
 - **推荐**：直接使用 [Release fw-re-20270103](https://github.com/poopincdrive/mt6735-espnow/releases/tag/fw-re-20270103) 中的 `WIFI_RAM_CODE_6735_dualap_bss2init_qosfix18.bin`（md5 `ecfbf5cebc2bd66f7f415da9b4ab695b`）。该固件已包含上述 relocated handler（`f004de80`）、`f004de7c` 跳转和 `f00670cc` 指针修改，同时包含 BSS2/三 BSS 补丁。
-- **不要使用**早期的 `WIFI_RAM_CODE_6735_espnow_fix_aes.bin`（md5 `a7ea0556279d07545e47c1cbaf2704b5`）作为 WPA2/密钥场景的固件：它的 handler 放在 `0xf004df00`，与 `FUN_ram_f004db48` 的真实 key/WTABLE 安装尾部 `f004df66..f004dfd5` 重叠；这是 BSS2 开发中发现的，已在 qosfix4+ 迁移到 `f004de80`。
 - ROM patch 路线（`rompatch_1_0_fix_espnow.bin`，把 handler 放 `0x6c200` 并在启动时写 `f00670cc`）只作为早期实验记录，使用当前 qosfix18 时不需要改 `/system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin`。
 
 ### 3.4 验证状态
