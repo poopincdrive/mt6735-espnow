@@ -77,9 +77,9 @@ qosfix18 的改造（在 qosfix17 基础上迁移 cave）：
 
 ### 3.3.1 qosfix18 cave 迁移（修复快速扫描卡死）
 
-qosfix17 曾把 `keydel_bss2` / `abort_clear` / `lookup_rx` / `lookup_key` 四个 cave 放在 `0xf0058000/20/60/200`。该地址段位于 N9 运行时 trace/log 缓冲区（`0xf0054400..0xf005d0ac`，镜像中为全零，但运行期会被 `Timer 0xF0024CFC ... Handle MSG 1.` 等日志文本覆盖）。快速连续扫描数次后 `lookup_rx` cave 被覆盖，RX 路径跳入垃圾指令导致固件卡死（后续扫描超时/`Resource busy`，不一定出现 WMT assert 日志）。
+qosfix17 曾把 `keydel_bss2` / `abort_clear` / `lookup_rx` / `lookup_key` 四个 cave 放在 `0xf0058000/20/60/200`。该地址段位于 CONNSYS（Andes N9）运行时 trace/log 缓冲区（`0xf0054400..0xf005d0ac`，镜像中为全零，但运行期会被 `Timer 0xF0024CFC ... Handle MSG 1.` 等日志文本覆盖）。快速连续扫描数次后 `lookup_rx` cave 被覆盖，RX 路径跳入垃圾指令导致固件卡死（后续扫描超时/`Resource busy`，不一定出现 WMT assert 日志）。
 
-qosfix18 将四个 cave 全部迁移到 N9 地址空间中未使用、运行期保持全零的 `0xf006d0c0..0xf006d250`：
+qosfix18 将四个 cave 全部迁移到 CONNSYS（Andes N9）地址空间中未使用、运行期保持全零的 `0xf006d0c0..0xf006d250`：
 
 - `keydel_bss2` @ `0xf006d0c0`
 - `abort_clear` @ `0xf006d0e0`
