@@ -90,11 +90,8 @@ python3 scripts/serial_mon.py COM5
 
 ### 设备 N9 ROM 是什么
 
-- MT6735 SoC 内除了运行 Linux 的应用处理器（AP）外，还有一个独立的连接子系统 **CONNSYS**；其内部 MCU 采用 **Andes N9（NDS32，`nds32le`）架构**。N9 是 Andes 的 32 位 RISC CPU 架构/核心名称，WiFi/BT/FM/GPS 的固件都运行在这颗 MCU 上；`WIFI_RAM_CODE_6735` 就是它的 WiFi 主固件（NDS32 代码，加载/运行在 N9 MCU 的 RAM/XRAM，例如主代码段 `0xf0006000`）。
-- 本文所说的“**N9 ROM**”指 **MT6735 CONNSYS（Andes N9 架构 MCU）内部的 boot ROM 及其运行时数据区**，是通过 WMT debug 读命令按该 MCU 的地址空间读出的 `0x00000..0x5ffff`（384KB）运行时镜像。它不是：
-  - 手机/Android 的 ROM 或系统分区；
-  - AP（应用处理器）的 bootloader/ATF/U-Boot；
-  - 外部 flash 里的独立文件，也不是 MT7697/MT7603 的 ROM。
+- MT6735 SoC 内除了运行 Linux 的应用处理器（AP）外，还有一个独立的连接子系统 **CONNSYS**；其内部 MCU 采用 **Andes N9（NDS32，`nds32le`）架构**，WiFi/BT/FM/GPS 的固件都运行在这颗 MCU 上；`WIFI_RAM_CODE_6735` 就是它的 WiFi 主固件（NDS32 代码，加载/运行在 N9 MCU 的 RAM/XRAM，例如主代码段 `0xf0006000`）。
+- 本文所说的“**N9 ROM**”指 **MT6735 CONNSYS（Andes N9 架构 MCU）内部的 boot ROM 及其运行时数据区**，是通过 WMT debug 读命令按该 MCU 的地址空间读出的 `0x00000..0x5ffff`（384KB）运行时镜像。
 - 这份 384KB 镜像里包含 N9 启动/固件下载处理代码（`wifi/ROM/wifi_authen_6582.c` 对应的函数 `0x11cf0`）以及初始化数据区中的 4-slot 静态 AES key 表（N9 地址 `0x02090644`，经 `gp = 0x020973d4` 相对偏移 `-0x6d90` 访问）。WiFi 固件下载时，N9 ROM 代码使用 WIFISYS 硬件块 `0x60150000` 和 slot0 key 解密 `WIFI_RAM_CODE_6735`，再放入 N9 RAM/XRAM 运行。
 - 注意 MT6735 CONNSYS（Andes N9）的外设映射与 MT7697/MT7603 不同（例如 `0x81070000` EFUSE_MAC、`0x81090000` PDA 在 MT6735 上读回为 0），不要套用 MT7697 的 ROM/EFUSE 地址。
 - 由于它是**运行时** dump（包含已加载的 ROM patch 和运行时改写数据），其 md5 对应本次实测设备/ROM 版本（`2e38d37f3b07bdc8baf6c31e193a70ba`）；不同设备 ROM 版本可能不同。
