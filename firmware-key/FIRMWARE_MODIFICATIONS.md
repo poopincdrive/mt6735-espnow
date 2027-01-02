@@ -110,7 +110,7 @@ qosfix18 包含 relocated ESP-NOW handler：
 
 - 没有修改 `/system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin` 或 `ROMv2_lm_patch_1_1_hdr.bin`；设备上 ROM patch 保持原版。
 - 没有修改 NVRAM、RF 校准、MAC 地址、原版 AIS STA 主路径、WPA2 4-way 核心状态机（只补了 BSS2 group key/WTABLE 路由）。
-- 没有把早期实验性的固定 XOR keystream 固件（`WIFI_RAM_CODE_6735_espnow_fix.bin`）或 `espnow_fix_aes.bin`（handler 在 `0xf004df00`，与真实 key 安装尾部重叠）作为最终固件。
+- 最终固件的 ESP-NOW handler 固定在 `0xf004de80`，没有采用早期放在 `0xf004df00` 的实验性位置（该位置与 `FUN_ram_f004db48` 的真实 key/WTABLE 安装尾部 `f004df66..f004dfd5` 重叠）。
 - `qosfix17_v2_badbcast.bin`（在 `lookup_rx` 中加广播 RA 刷新分支）会导致约 1 分钟后固件异常/WMT timeout，已废弃；最终使用不带该分支的 v1（qosfix18 沿用）。
 - 没有实现/声称：WPA3/SAE、完整 BSS2 native probe request 分支、IDC/CNM 对 BSS2 的完整审计、BSS2 5G 全组合、扫描机 ~33s 重认证的单独排查等，这些属于原版/后续待办边界。
 
