@@ -90,7 +90,7 @@ python3 scripts/serial_mon.py COM5
 
 ### 设备 N9 ROM 是什么
 
-- MT6735 SoC 内除了运行 Linux 的应用处理器（AP）外，还有一个独立的连接子系统 **CONNSYS**；其内部 MCU 采用 **Andes N9（NDS32，`nds32le`）架构**。N9 是 Andes 的 32 位 RISC CPU 架构/核心名称（不是 MediaTek 内部代号），WiFi/BT/FM/GPS 的固件都运行在这颗 MCU 上；`WIFI_RAM_CODE_6735` 就是它的 WiFi 主固件（NDS32 代码，加载/运行在 N9 MCU 的 RAM/XRAM，例如主代码段 `0xf0006000`）。
+- MT6735 SoC 内除了运行 Linux 的应用处理器（AP）外，还有一个独立的连接子系统 **CONNSYS**；其内部 MCU 采用 **Andes N9（NDS32，`nds32le`）架构**。N9 是 Andes 的 32 位 RISC CPU 架构/核心名称，WiFi/BT/FM/GPS 的固件都运行在这颗 MCU 上；`WIFI_RAM_CODE_6735` 就是它的 WiFi 主固件（NDS32 代码，加载/运行在 N9 MCU 的 RAM/XRAM，例如主代码段 `0xf0006000`）。
 - 本文所说的“**N9 ROM**”指 **MT6735 CONNSYS（Andes N9 架构 MCU）内部的 boot ROM 及其运行时数据区**，是通过 WMT debug 读命令按该 MCU 的地址空间读出的 `0x00000..0x5ffff`（384KB）运行时镜像。它不是：
   - 手机/Android 的 ROM 或系统分区；
   - AP（应用处理器）的 bootloader/ATF/U-Boot；
