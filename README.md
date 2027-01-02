@@ -163,8 +163,7 @@ ROM md5 matches tested N9 ROM dump
 
 ### 3. 反汇编 ROM，定位密钥表和算法
 
-工具链：NDS32 `nds32le-elf-objdump`（本环境路径 `/home/dingle/tools/nds32/nds32le-elf-mculib-v3/nds32le-elf-mculib-v3/bin/`）。
-
+工具链：NDS32 `nds32le-elf-objdump`
 ```bash
 nds32le-elf-objdump -D -b binary -m n1h -EL n9_rom_full_0_60000.bin > n9_rom_full.disasm.txt
 ```
